@@ -84,6 +84,14 @@ describe('Winter theme systems & frame budget', () => {
 
     sim.setSnowEnabled(false);
     expect(sim.getRenderState().snowEnabled).toBe(false);
+    expect(sim.getRenderState().features.winterSnow).toBe(false);
+
+    sim.setFeatureFlags({ ...CONFIG.features, screenEffects: false });
+    const st = sim.getRenderState();
+    expect(st.features.screenEffects).toBe(false);
+    expect(st.shakeOffsetX).toBe(0);
+    expect(st.shakeOffsetY).toBe(0);
+    expect(st.timeScale).toBe(1);
   });
 
   it('sustains < 16.67 ms per step with 100 physics bodies, 3-layer snowfall, particle pool, and filter work', () => {

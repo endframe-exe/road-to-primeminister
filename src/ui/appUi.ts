@@ -1,9 +1,19 @@
-import { CONFIG, type ProjectileKind } from '../config.ts';
+import {
+  CONFIG,
+  FEATURE_FLAG_SPECS,
+  type FeatureFlagKey,
+  type FeatureFlags,
+  type ProjectileKind,
+} from '../config.ts';
+import type { BuildPieceKind } from '../game/buildMode.ts';
 import type { Handedness, SlingshotHeight } from '../game/levelSchema.ts';
+import { SHOULDERS_LEVELS } from '../game/shouldersLevels.ts';
 import type { TwoPlayerState } from '../game/twoPlayer.ts';
 import type { GameRenderState, LevelDefinition, ProgressMap } from '../game/types.ts';
 import type { HandDebugMetrics, HandStatus } from '../input/HandInput.ts';
+import type { MicStatus } from '../input/MicrophoneVolumeInput.ts';
 import type { CalibrationResult, CalibrationSnapshot } from '../input/calibration.ts';
+import type { NoiseCalibrationResult, NoiseCalibrationSnapshot } from '../input/shoutDetector.ts';
 import type { EditorTool, LevelEditorController } from './levelEditor.ts';
 import { isLevelUnlocked } from './progressStorage.ts';
 
@@ -16,6 +26,7 @@ export type AppScreen =
   | 'playing'
   | 'pause'
   | 'calibration'
+  | 'noise-calibration'
   | 'editor';
 
 export interface TutorialProgress {
@@ -33,6 +44,8 @@ export interface UiCallbacks {
   onOpenSandbox(): void;
   onStartTutorial(): void;
   onStartDaily(): void;
+  onStartShoulders(levelIndex?: number): void;
+  onStartBoss(): void;
   onToggleTwoPlayer(): void;
   onToggleHandedness(): void;
   onCycleSlingshotHeight(): void;
@@ -44,17 +57,29 @@ export interface UiCallbacks {
   onCloseCalibration(): void;
   onResetCalibration(): void;
   onApplyCalibration(result: CalibrationResult): void;
+  onOpenNoiseCalibration(): void;
+  onStartNoiseCalibration(): void;
+  onApplyNoiseCalibration(result: NoiseCalibrationResult): void;
+  onCloseNoiseCalibration(): void;
   onSaveLastShot(): void;
+  onSaveHighlight(): void;
+  onCreateChallengeLink(): void;
+  onDismissChallengeError(): void;
   onUseMouse(): void;
   onUseHand(): void;
   onToggleDebug(): void;
   onToggleMute(): void;
-  onToggleSnow(): void;
+  onToggleFeature(flag: FeatureFlagKey): void;
   onOpenEditor(): void;
   onCloseEditor(): void;
   onEditorChanged(): void;
   onTestEditorLevel(level: LevelDefinition): void;
   onSaveCustomLevel(level: LevelDefinition): void;
+  onOpenBuildMode(): void;
+  onSpawnBuildPiece(kind: BuildPieceKind): void;
+  onRemoveLastBuildPiece(): void;
+  onShareBuildLink(): void;
+  onDismissBuildShare(): void;
 }
 
 const STYLE_TEXT = `
@@ -477,6 +502,10 @@ export class AppUi {
     return this.screen === 'calibration';
   }
 
+  isNoiseCalibrationOpen(): boolean {
+    return this.screen === 'noise-calibration';
+  }
+
   isMenuBlockingPlay(): boolean {
     return (
       this.screen === 'main-menu' ||
@@ -485,7 +514,8 @@ export class AppUi {
       this.screen === 'create' ||
       this.screen === 'settings' ||
       this.screen === 'pause' ||
-      this.screen === 'calibration'
+      this.screen === 'calibration' ||
+      this.screen === 'noise-calibration'
     );
   }
 
@@ -507,16 +537,27 @@ export class AppUi {
     handMetrics: HandDebugMetrics | null;
     showDebug: boolean;
     muted: boolean;
-    snowEnabled: boolean;
+    featureFlags: FeatureFlags;
     handedness: Handedness;
     slingshotHeight: SlingshotHeight;
     sensitivity: number;
     twoPlayer: TwoPlayerState;
     tutorial: TutorialProgress;
     calibration: CalibrationSnapshot;
+    noiseCalibration: NoiseCalibrationSnapshot;
+    micStatus: MicStatus;
+    micErrorDetail: string | null;
+    shoutThreshold: number;
     hasLastShot: boolean;
+    hasHighlight: boolean;
+    highlightOffer: { destroyedCount: number; scoreDelta: number } | null;
     savingClip: boolean;
     clipNotice: string | null;
+    challengeTargetScore: number | null;
+    challengeShareUrl: string | null;
+    challengeError: string | null;
+    canChallenge: boolean;
+    buildShareUrl: string | null;
     fps: number;
     editor: LevelEditorController;
   }): void {
@@ -528,16 +569,27 @@ export class AppUi {
       handMetrics,
       showDebug,
       muted,
-      snowEnabled,
+      featureFlags,
       handedness,
       slingshotHeight,
       sensitivity,
       twoPlayer,
       tutorial,
       calibration,
+      noiseCalibration,
+      micStatus,
+      micErrorDetail,
+      shoutThreshold,
       hasLastShot,
+      hasHighlight,
+      highlightOffer,
       savingClip,
       clipNotice,
+      challengeTargetScore,
+      challengeShareUrl,
+      challengeError,
+      canChallenge,
+      buildShareUrl,
     } = params;
 
     // Show HUD only during active gameplay (or editor/sandbox)
@@ -548,13 +600,20 @@ export class AppUi {
       this.testingFromEditor && this.screen === 'playing' ? 'inline-flex' : 'none';
 
     this.statusTitleEl.textContent = state.levelName;
-    this.scoreEl.textContent = `Score: ${state.score}`;
-    this.targetsEl.textContent =
-      state.mode === 'sandbox'
-        ? state.sandboxBoxSettled
-          ? 'Box: Settled'
-          : 'Box: Falling'
-        : `Targets left: ${state.targetsLeft}`;
+    if (state.mode === 'build' && state.build) {
+      this.scoreEl.textContent = `Budget: ${state.build.budgetUsed}/${state.build.budgetMax}`;
+      this.targetsEl.textContent = state.build.stable
+        ? `Stable • Gloops: ${state.build.gloopsCount}/${state.build.maxGloops}`
+        : `Settling... (${state.build.blocksCount}/${state.build.maxBlocks} blk)`;
+    } else {
+      this.scoreEl.textContent = `Score: ${state.score}`;
+      this.targetsEl.textContent =
+        state.mode === 'sandbox'
+          ? state.sandboxBoxSettled
+            ? 'Box: Settled'
+            : 'Box: Falling'
+          : `Targets left: ${state.targetsLeft}`;
+    }
 
     if (twoPlayer.enabled) {
       this.twoPlayerEl.style.display = 'inline-block';
@@ -563,7 +622,16 @@ export class AppUi {
       this.twoPlayerEl.style.display = 'none';
     }
 
-    this.renderBanners(handMetrics, tutorial, clipNotice);
+    this.renderBanners(
+      handMetrics,
+      tutorial,
+      clipNotice,
+      challengeTargetScore,
+      highlightOffer,
+      savingClip,
+      featureFlags.shoutDetonate,
+      micStatus,
+    );
 
     if (state.activeHint && this.screen === 'playing' && state.status === 'playing') {
       this.hintEl.textContent = state.activeHint;
@@ -572,9 +640,23 @@ export class AppUi {
       this.hintEl.style.display = 'none';
     }
 
-    this.editorBarEl.style.display = this.screen === 'editor' ? 'flex' : 'none';
+    const showBuildBar = this.screen === 'playing' && state.mode === 'build' && Boolean(state.build);
+    this.editorBarEl.style.display = this.screen === 'editor' || showBuildBar ? 'flex' : 'none';
     if (this.screen === 'editor') {
       this.renderEditorBar(params.editor);
+    } else if (showBuildBar && state.build) {
+      this.renderBuildBar(state.build);
+    }
+
+    // 0. Clear rejection modal for outdated / invalid challenge links
+    if (challengeError) {
+      this.renderChallengeErrorModal(challengeError);
+      return;
+    }
+
+    if (buildShareUrl) {
+      this.renderBuildShareModal(buildShareUrl);
+      return;
     }
 
     // 1. Hand camera friendly error/loading screen when Hand mode is selected and not ready
@@ -593,7 +675,7 @@ export class AppUi {
       return;
     }
     if (this.screen === 'modes') {
-      this.renderModesModal(twoPlayer);
+      this.renderModesModal(twoPlayer, featureFlags.bossFight);
       return;
     }
     if (this.screen === 'create') {
@@ -607,7 +689,7 @@ export class AppUi {
         slingshotHeight,
         sensitivity,
         muted,
-        snowEnabled,
+        featureFlags,
         showDebug,
       });
       return;
@@ -616,20 +698,34 @@ export class AppUi {
       this.renderCalibrationModal(calibration, handMetrics, inputKind);
       return;
     }
+    if (this.screen === 'noise-calibration') {
+      this.renderNoiseCalibrationModal(noiseCalibration, micStatus, micErrorDetail, shoutThreshold);
+      return;
+    }
     if (this.screen === 'pause' || (state.paused && this.screen === 'playing')) {
       this.screen = 'pause';
-      this.renderPauseModal(hasLastShot, savingClip);
+      this.renderPauseModal(hasLastShot, hasHighlight, savingClip);
       return;
     }
 
     // 3. Win / Lose modal
     if (
-      state.mode === 'level' &&
+      (state.mode === 'level' || state.mode === 'shoulders' || state.mode === 'boss') &&
       this.screen === 'playing' &&
       (state.status === 'won' || state.status === 'lost') &&
       this.dismissedResultForTick !== state.ticksElapsed
     ) {
-      this.renderResultModal(state, params.levels, twoPlayer, hasLastShot, savingClip);
+      this.renderResultModal(
+        state,
+        params.levels,
+        twoPlayer,
+        hasLastShot,
+        hasHighlight,
+        savingClip,
+        challengeTargetScore,
+        challengeShareUrl,
+        canChallenge,
+      );
       return;
     }
 
@@ -677,8 +773,8 @@ export class AppUi {
     });
   }
 
-  private renderModesModal(twoPlayer: TwoPlayerState): void {
-    const sig = `modes:${twoPlayer.enabled}`;
+  private renderModesModal(twoPlayer: TwoPlayerState, bossFightEnabled = true): void {
+    const sig = `modes:${twoPlayer.enabled}:${bossFightEnabled}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'modes-modal';
     if (this.modalEl.dataset.sig === sig) return;
@@ -692,6 +788,8 @@ export class AppUi {
         </div>
         <div class="ps-menu-grid-single">
           <button class="ps-btn ps-btn-primary" data-menu="daily" data-testid="menu-daily">Daily Challenge</button>
+          <button class="ps-btn" data-menu="shoulders" data-testid="menu-shoulders">On Your Shoulders (5 Levels)</button>
+          ${bossFightEnabled ? `<button class="ps-btn" data-menu="boss" data-testid="menu-boss">Boss Fight: King Gloop</button>` : ''}
           <button class="ps-btn ${twoPlayer.enabled ? 'ps-btn-active' : ''}" data-menu="two-player" data-testid="two-player-toggle">2P Versus: ${twoPlayer.enabled ? 'ON' : 'OFF'}</button>
         </div>
       </div>
@@ -703,6 +801,14 @@ export class AppUi {
     this.modalEl.querySelector('[data-menu="daily"]')?.addEventListener('click', () => {
       this.screen = 'playing';
       this.callbacks.onStartDaily();
+    });
+    this.modalEl.querySelector('[data-menu="shoulders"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onStartShoulders(0);
+    });
+    this.modalEl.querySelector('[data-menu="boss"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onStartBoss();
     });
     this.modalEl.querySelector('[data-menu="two-player"]')?.addEventListener('click', () => {
       this.callbacks.onToggleTwoPlayer();
@@ -723,7 +829,8 @@ export class AppUi {
           <button class="ps-btn" data-menu="back">Back</button>
         </div>
         <div class="ps-menu-grid-single">
-          <button class="ps-btn ps-btn-primary" data-menu="editor" data-testid="menu-editor">Level Editor</button>
+          <button class="ps-btn ps-btn-primary" data-menu="build" data-testid="menu-build">Build & Stack (Share Fortress)</button>
+          <button class="ps-btn" data-menu="editor" data-testid="menu-editor">Level Editor</button>
           <button class="ps-btn" data-menu="sandbox" data-testid="menu-sandbox">Box Sandbox</button>
         </div>
       </div>
@@ -731,6 +838,10 @@ export class AppUi {
 
     this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
       this.screen = 'main-menu';
+    });
+    this.modalEl.querySelector('[data-menu="build"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onOpenBuildMode();
     });
     this.modalEl.querySelector('[data-menu="editor"]')?.addEventListener('click', () => {
       this.screen = 'editor';
@@ -748,14 +859,20 @@ export class AppUi {
     slingshotHeight: SlingshotHeight;
     sensitivity: number;
     muted: boolean;
-    snowEnabled: boolean;
+    featureFlags: FeatureFlags;
     showDebug: boolean;
   }): void {
-    const sig = `settings:${opts.inputKind}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${opts.snowEnabled}:${opts.showDebug}`;
+    const flagSig = FEATURE_FLAG_SPECS.map((s) => `${s.key}=${opts.featureFlags[s.key]}`).join(',');
+    const sig = `settings:${opts.inputKind}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${opts.showDebug}:${flagSig}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'settings-modal';
     if (this.modalEl.dataset.sig === sig) return;
     this.modalEl.dataset.sig = sig;
+
+    const featureButtonsHtml = FEATURE_FLAG_SPECS.map((spec) => {
+      const enabled = opts.featureFlags[spec.key];
+      return `<button class="ps-btn ${enabled ? 'ps-btn-active' : ''}" data-feature-flag="${spec.key}" data-testid="${spec.testId}">${spec.label}: ${enabled ? 'ON' : 'OFF'}</button>`;
+    }).join('');
 
     this.modalEl.innerHTML = `
       <div class="ps-panel" style="max-width:680px">
@@ -765,13 +882,14 @@ export class AppUi {
         </div>
         <div class="ps-settings-grid">
           <button class="ps-btn" data-menu="calibrate">Calibrate Hand</button>
+          <button class="ps-btn" data-menu="calibrate-noise" data-testid="calibrate-noise-btn">Room Noise Cal</button>
           <button class="ps-btn" data-menu="handedness" data-testid="handedness-toggle">${opts.handedness === 'left' ? 'Left-Handed' : 'Right-Handed'}</button>
           <button class="ps-btn" data-menu="toggle-input" data-testid="input-toggle">${opts.inputKind === 'hand' ? 'Switch to Mouse' : 'Use Hand Cam'}</button>
           <button class="ps-btn" data-menu="slingshot-height" data-testid="slingshot-height-toggle">Height: ${opts.slingshotHeight.charAt(0).toUpperCase()}${opts.slingshotHeight.slice(1)}</button>
           <button class="ps-btn ${opts.muted ? 'ps-btn-active' : ''}" data-menu="mute" data-testid="mute-toggle">${opts.muted ? 'Sound: Muted' : 'Sound: On'}</button>
-          <button class="ps-btn ${opts.snowEnabled ? 'ps-btn-active' : ''}" data-menu="snow" data-testid="snow-toggle">Snow: ${opts.snowEnabled ? 'ON' : 'OFF'}</button>
           <button class="ps-btn ${opts.showDebug ? 'ps-btn-active' : ''}" data-menu="debug" data-testid="debug-toggle">Debug (D): ${opts.showDebug ? 'ON' : 'OFF'}</button>
           <button class="ps-btn" data-menu="tutorial" data-testid="menu-tutorial">Tutorial</button>
+          ${featureButtonsHtml}
           <div class="ps-setting-tile" style="grid-column:1 / -1">
             <span style="font-weight:700;font-size:15px">Sensitivity</span>
             <input type="range" min="${CONFIG.hand.sensitivityMin}" max="${CONFIG.hand.sensitivityMax}" step="${CONFIG.hand.sensitivityStep}" value="${opts.sensitivity.toFixed(1)}" data-testid="sensitivity-slider" style="width:160px;cursor:pointer" />
@@ -788,6 +906,10 @@ export class AppUi {
       this.screen = 'calibration';
       this.callbacks.onOpenCalibration();
     });
+    this.modalEl.querySelector('[data-menu="calibrate-noise"]')?.addEventListener('click', () => {
+      this.screen = 'noise-calibration';
+      this.callbacks.onOpenNoiseCalibration();
+    });
     this.modalEl.querySelector('[data-menu="handedness"]')?.addEventListener('click', () => {
       this.callbacks.onToggleHandedness();
     });
@@ -801,8 +923,11 @@ export class AppUi {
     this.modalEl.querySelector('[data-menu="mute"]')?.addEventListener('click', () => {
       this.callbacks.onToggleMute();
     });
-    this.modalEl.querySelector('[data-menu="snow"]')?.addEventListener('click', () => {
-      this.callbacks.onToggleSnow();
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-feature-flag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.featureFlag as FeatureFlagKey;
+        this.callbacks.onToggleFeature(key);
+      });
     });
     this.modalEl.querySelector('[data-menu="debug"]')?.addEventListener('click', () => {
       this.callbacks.onToggleDebug();
@@ -961,6 +1086,11 @@ export class AppUi {
     handMetrics: HandDebugMetrics | null,
     tutorial: TutorialProgress,
     clipNotice: string | null,
+    challengeTargetScore: number | null,
+    highlightOffer: { destroyedCount: number; scoreDelta: number } | null,
+    savingClip: boolean,
+    shoutEnabled: boolean,
+    micStatus: MicStatus,
   ): void {
     const items: string[] = [];
     if (handMetrics?.status === 'ready') {
@@ -970,6 +1100,24 @@ export class AppUi {
       if (handMetrics.handTooClose) {
         items.push(`<div class="ps-warning" data-testid="warn-too-close">Hand too close to camera — move back slightly.</div>`);
       }
+    }
+
+    if (shoutEnabled && (micStatus === 'denied' || micStatus === 'unavailable')) {
+      items.push(
+        `<div class="ps-warning" data-testid="warn-mic-denied">Mic ${micStatus} — pinch still detonates Bomb normally.</div>`,
+      );
+    }
+
+    if (highlightOffer && this.screen === 'playing') {
+      items.push(
+        `<button class="ps-btn ps-btn-primary" style="min-height:48px;padding:10px 20px;font-size:15px" data-banner-act="save-highlight" data-testid="save-highlight-btn" ${savingClip ? 'disabled' : ''}>${savingClip ? 'Recording Highlight...' : `Save highlight (${highlightOffer.destroyedCount} smashed!)`}</button>`,
+      );
+    }
+
+    if (challengeTargetScore !== null && this.screen === 'playing') {
+      items.push(
+        `<div class="ps-info-banner" data-testid="challenge-banner">Challenge Mode: Beat ${challengeTargetScore} pts (Ghost Active)</div>`,
+      );
     }
 
     if (tutorial.active && this.screen === 'playing') {
@@ -987,11 +1135,16 @@ export class AppUi {
     if (this.bannersEl.dataset.sig !== html) {
       this.bannersEl.dataset.sig = html;
       this.bannersEl.innerHTML = html;
+      this.bannersEl
+        .querySelector('[data-banner-act="save-highlight"]')
+        ?.addEventListener('click', () => {
+          this.callbacks.onSaveHighlight();
+        });
     }
   }
 
-  private renderPauseModal(hasLastShot: boolean, savingClip: boolean): void {
-    const sig = `pause-modal:${hasLastShot}:${savingClip}`;
+  private renderPauseModal(hasLastShot: boolean, hasHighlight: boolean, savingClip: boolean): void {
+    const sig = `pause-modal:${hasLastShot}:${hasHighlight}:${savingClip}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'pause-modal';
     if (this.modalEl.dataset.sig === sig) return;
@@ -1007,10 +1160,15 @@ export class AppUi {
           <button class="ps-btn" data-modal="levels">Levels</button>
           <button class="ps-btn" data-modal="settings">Settings</button>
           <button class="ps-btn" data-modal="save-shot" data-testid="save-shot-btn" ${!hasLastShot || savingClip ? 'disabled' : ''}>${savingClip ? 'Saving...' : 'Save Last Shot'}</button>
+          ${hasHighlight ? `<button class="ps-btn" style="grid-column:1 / -1;border-color:rgba(56,189,248,0.65)" data-modal="save-highlight" data-testid="save-highlight-modal-btn" ${savingClip ? 'disabled' : ''}>${savingClip ? 'Saving...' : 'Save Highlight (1080×1920)'}</button>` : ''}
           <button class="ps-btn" style="grid-column:1 / -1" data-modal="main-menu">Main Menu</button>
         </div>
       </div>
     `;
+
+    this.modalEl.querySelector('[data-modal="save-highlight"]')?.addEventListener('click', () => {
+      this.callbacks.onSaveHighlight();
+    });
 
     this.modalEl.querySelector('[data-modal="resume"]')?.addEventListener('click', () => {
       this.screen = 'playing';
@@ -1092,14 +1250,174 @@ export class AppUi {
     });
   }
 
+  private renderNoiseCalibrationModal(
+    cal: NoiseCalibrationSnapshot,
+    micStatus: MicStatus,
+    micErrorDetail: string | null,
+    currentThreshold: number,
+  ): void {
+    const pct = Math.round(cal.progress * 100);
+    const rmsPct = Math.min(100, Math.round(cal.latestRms * 250));
+    const sig = `noisecal:${cal.phase}:${pct}:${Math.round(rmsPct / 4)}:${micStatus}:${currentThreshold.toFixed(3)}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'noise-cal-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    const statusLine =
+      micStatus === 'ready'
+        ? 'Microphone ready (WebAudio RMS volume only — no recording or speech recognition).'
+        : micStatus === 'denied' || micStatus === 'unavailable'
+          ? `Mic ${micStatus}${micErrorDetail ? ` (${escapeHtml(micErrorDetail)})` : ''}. A pinch still detonates Bomb!`
+          : 'Starting microphone volume monitor...';
+
+    const resultLine = cal.result
+      ? `Calibrated noise floor: ${cal.result.noiseFloor.toFixed(3)} → shout threshold: ${cal.result.threshold.toFixed(3)}`
+      : cal.phase === 'sampling'
+        ? `Stay quiet to measure room noise... ${pct}%`
+        : `Current shout threshold: ${currentThreshold.toFixed(3)}`;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:540px">
+        <h2>Room Noise Calibration</h2>
+        <p>${statusLine}</p>
+        <p data-testid="noise-cal-status" style="font-weight:700;color:#bae6fd">${resultLine}</p>
+        <div style="width:100%;height:14px;border-radius:999px;background:rgba(15,23,42,0.75);overflow:hidden;border:1px solid rgba(148,163,184,0.35);margin:10px 0 16px">
+          <div style="height:100%;width:${rmsPct}%;background:#38bdf8;transition:width 80ms linear"></div>
+        </div>
+        <div class="ps-group">
+          <button class="ps-btn" data-modal="start-noise-cal" data-testid="start-noise-cal-btn" ${micStatus !== 'ready' ? 'disabled' : ''}>${cal.phase === 'sampling' ? 'Sampling...' : 'Sample Room Noise (2s)'}</button>
+          ${cal.result ? `<button class="ps-btn ps-btn-primary" data-modal="apply-noise-cal" data-testid="apply-noise-cal-btn">Apply Threshold</button>` : ''}
+          <button class="ps-btn" data-modal="close-noise-cal" data-testid="close-noise-cal-btn">Back</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="start-noise-cal"]')?.addEventListener('click', () => {
+      this.callbacks.onStartNoiseCalibration();
+    });
+    this.modalEl.querySelector('[data-modal="apply-noise-cal"]')?.addEventListener('click', () => {
+      if (cal.result) {
+        this.callbacks.onApplyNoiseCalibration(cal.result);
+        this.screen = 'settings';
+      }
+    });
+    this.modalEl.querySelector('[data-modal="close-noise-cal"]')?.addEventListener('click', () => {
+      this.screen = 'settings';
+      this.callbacks.onCloseNoiseCalibration();
+    });
+  }
+
+  private renderBuildShareModal(url: string): void {
+    const sig = `build-share:${url}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'build-share-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:540px;text-align:center">
+        <h2>Fortress Link Ready!</h2>
+        <p>Your structure passed validation and settled cleanly. Send this link so a friend can attack it—no server or camera data included.</p>
+        <input class="ps-input" style="width:100%;box-sizing:border-box;font-size:12px" readonly value="${escapeHtml(url)}" data-testid="build-share-input" />
+        <div class="ps-group" style="margin-top:16px;justify-content:center">
+          <button class="ps-btn ps-btn-primary" data-modal="close-build-share" data-testid="build-share-close">Keep Building</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="close-build-share"]')?.addEventListener('click', () => {
+      this.callbacks.onDismissBuildShare();
+    });
+  }
+
+  private renderBuildBar(build: NonNullable<GameRenderState['build']>): void {
+    const canShare = build.stable && build.validationErrors.length === 0;
+    const sig = `buildbar:${build.budgetUsed}:${build.blocksCount}:${build.gloopsCount}:${canShare}:${build.twoHandRotating}:${build.validationErrors.join('|')}`;
+    if (this.editorBarEl.dataset.sig === sig) return;
+    this.editorBarEl.dataset.sig = sig;
+
+    const pieces: Array<{ kind: BuildPieceKind; label: string }> = [
+      { kind: 'wood-pillar', label: `+Wood (${CONFIG.build.costs.wood})` },
+      { kind: 'wood-beam', label: `+Beam (${CONFIG.build.costs.wood})` },
+      { kind: 'glass', label: `+Glass (${CONFIG.build.costs.glass})` },
+      { kind: 'stone', label: `+Stone (${CONFIG.build.costs.stone})` },
+      { kind: 'tnt', label: `+TNT (${CONFIG.build.costs.tnt})` },
+      { kind: 'gloop', label: `+Gloop (${CONFIG.build.costs.gloop})` },
+    ];
+
+    const buttonsHtml = pieces
+      .map(
+        (p) =>
+          `<button class="ps-btn ps-btn-compact" data-build-spawn="${p.kind}" data-testid="build-spawn-${p.kind}">${p.label}</button>`,
+      )
+      .join('');
+
+    const hintMsg = build.twoHandRotating
+      ? 'Rotating with 2nd hand!'
+      : !canShare && build.validationErrors.length > 0
+        ? build.validationErrors[0]!
+        : !canShare
+          ? `Settling (${build.stableTicks}/${build.stableRequiredTicks})...`
+          : 'Pinch blocks to stack • 2nd hand rotates';
+
+    this.editorBarEl.innerHTML = `
+      ${buttonsHtml}
+      <button class="ps-btn ps-btn-compact" data-build-act="remove-last" data-testid="build-remove-last">Undo</button>
+      <span style="color:#bae6fd;font-size:12px;font-weight:700" data-testid="build-status-text">${escapeHtml(hintMsg)}</span>
+      <button class="ps-btn ps-btn-compact ps-btn-primary" data-build-act="share" data-testid="share-build-btn" ${canShare ? '' : 'disabled'}>Share Fortress</button>
+    `;
+
+    this.editorBarEl.querySelectorAll<HTMLButtonElement>('[data-build-spawn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onSpawnBuildPiece(btn.dataset.buildSpawn as BuildPieceKind);
+      });
+    });
+    this.editorBarEl.querySelector('[data-build-act="remove-last"]')?.addEventListener('click', () => {
+      this.callbacks.onRemoveLastBuildPiece();
+    });
+    this.editorBarEl.querySelector('[data-build-act="share"]')?.addEventListener('click', () => {
+      this.callbacks.onShareBuildLink();
+    });
+  }
+
+  private renderChallengeErrorModal(message: string): void {
+    const sig = `challenge-error:${message}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'challenge-error-modal';
+    if (this.modalEl.dataset.sig === sig) {
+      return;
+    }
+    this.modalEl.dataset.sig = sig;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:520px;text-align:center">
+        <h2>Challenge Link Rejected</h2>
+        <div class="ps-error" data-testid="challenge-error-message">${escapeHtml(message)}</div>
+        <div class="ps-menu-grid-single" style="margin-top:16px">
+          <button class="ps-btn ps-btn-primary" data-modal="dismiss-challenge-err" data-testid="challenge-error-close">Back to Main Menu</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="dismiss-challenge-err"]')?.addEventListener('click', () => {
+      this.screen = 'main-menu';
+      this.callbacks.onDismissChallengeError();
+    });
+  }
+
   private renderResultModal(
     state: GameRenderState,
     levels: readonly LevelDefinition[],
     twoPlayer: TwoPlayerState,
     hasLastShot: boolean,
+    hasHighlight: boolean,
     savingClip: boolean,
+    challengeTargetScore: number | null,
+    challengeShareUrl: string | null,
+    canChallenge: boolean,
   ): void {
-    const sig = `result:${state.levelId}:${state.status}:${state.score}:${state.stars}:${twoPlayer.enabled}:${twoPlayer.scores.join(',')}:${hasLastShot}:${savingClip}`;
+    const sig = `result:${state.levelId}:${state.status}:${state.score}:${state.stars}:${twoPlayer.enabled}:${twoPlayer.scores.join(',')}:${hasLastShot}:${hasHighlight}:${savingClip}:${challengeTargetScore}:${challengeShareUrl ?? ''}:${canChallenge}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'result-modal';
     if (this.modalEl.dataset.sig === sig) {
@@ -1109,32 +1427,63 @@ export class AppUi {
     const won = state.status === 'won';
     const stars = won ? state.stars : 0;
     const starText = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    const activeList = state.mode === 'shoulders' ? SHOULDERS_LEVELS : levels;
     const hasNext =
       won &&
       state.levelId !== null &&
-      levels.findIndex((l) => l.id === state.levelId) >= 0 &&
-      levels.findIndex((l) => l.id === state.levelId) < levels.length - 1;
+      activeList.findIndex((l) => l.id === state.levelId) >= 0 &&
+      activeList.findIndex((l) => l.id === state.levelId) < activeList.length - 1;
 
     const twoPlayerText = twoPlayer.enabled
       ? `<p style="color:#38bdf8;font-weight:700">2P Match: P1 ${twoPlayer.scores[0]} vs P2 ${twoPlayer.scores[1]}</p>`
       : '';
 
+    let challengeComparisonHtml = '';
+    if (challengeTargetScore !== null) {
+      if (state.score > challengeTargetScore) {
+        challengeComparisonHtml = `<p style="color:#4ade80;font-weight:800" data-testid="challenge-outcome">You beat your friend! (${state.score} vs ${challengeTargetScore})</p>`;
+      } else if (state.score === challengeTargetScore) {
+        challengeComparisonHtml = `<p style="color:#facc15;font-weight:800" data-testid="challenge-outcome">Dead heat! Tied at ${state.score} pts</p>`;
+      } else {
+        challengeComparisonHtml = `<p style="color:#f87171;font-weight:800" data-testid="challenge-outcome">Friend leads (${state.score} vs ${challengeTargetScore}) — try again!</p>`;
+      }
+    }
+
+    const shareBoxHtml = challengeShareUrl
+      ? `
+        <div style="margin-top:12px;text-align:left" data-testid="challenge-link-box">
+          <div style="font-size:12px;color:#94a3b8;margin-bottom:4px">Share this link (contains level, seed & shot vectors only — zero camera data):</div>
+          <input class="ps-input" style="width:100%;box-sizing:border-box;font-size:12px" readonly value="${escapeHtml(challengeShareUrl)}" data-testid="challenge-link-input" />
+        </div>
+      `
+      : '';
+
     this.modalEl.innerHTML = `
-      <div class="ps-panel" style="max-width:480px;text-align:center">
+      <div class="ps-panel" style="max-width:500px;text-align:center">
         <h2>${won ? 'Level Cleared!' : 'Out of Projectiles'}</h2>
         <div class="ps-stars" style="font-size:34px;margin:10px 0">${starText}</div>
         ${twoPlayerText}
+        ${challengeComparisonHtml}
         <p style="font-size:18px;color:#f8fafc">Score: <strong>${state.score}</strong></p>
         <div class="ps-menu-grid">
           ${hasNext ? `<button class="ps-btn ps-btn-primary" style="grid-column:1 / -1" data-modal="next">Next Level</button>` : ''}
+          ${canChallenge ? `<button class="ps-btn" style="grid-column:1 / -1;border-color:rgba(125,211,252,0.55)" data-modal="challenge" data-testid="challenge-friend-btn">Challenge a Friend</button>` : ''}
+          ${hasHighlight ? `<button class="ps-btn" style="grid-column:1 / -1;border-color:rgba(250,204,21,0.55)" data-modal="save-highlight" data-testid="save-highlight-modal-btn" ${savingClip ? 'disabled' : ''}>${savingClip ? 'Saving...' : 'Save highlight (1080×1920)'}</button>` : ''}
           <button class="ps-btn" data-modal="replay">Replay</button>
           <button class="ps-btn" data-modal="levels">Levels</button>
           <button class="ps-btn" data-modal="save-shot" ${!hasLastShot || savingClip ? 'disabled' : ''}>${savingClip ? 'Saving...' : 'Save Last Shot'}</button>
           <button class="ps-btn" data-modal="main-menu">Main Menu</button>
         </div>
+        ${shareBoxHtml}
       </div>
     `;
 
+    this.modalEl.querySelector('[data-modal="challenge"]')?.addEventListener('click', () => {
+      this.callbacks.onCreateChallengeLink();
+    });
+    this.modalEl.querySelector('[data-modal="save-highlight"]')?.addEventListener('click', () => {
+      this.callbacks.onSaveHighlight();
+    });
     this.modalEl.querySelector('[data-modal="replay"]')?.addEventListener('click', () => {
       this.dismissedResultForTick = state.ticksElapsed;
       this.callbacks.onRestart();

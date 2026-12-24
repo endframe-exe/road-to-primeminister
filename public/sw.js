@@ -6,6 +6,8 @@ const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/models/hand_landmarker.task',
+  '/models/selfie_segmenter_landscape.tflite',
+  '/models/blaze_face_short_range.tflite',
   '/wasm/vision_wasm_internal.js',
   '/wasm/vision_wasm_internal.wasm',
   '/wasm/vision_wasm_module_internal.js',

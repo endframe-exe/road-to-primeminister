@@ -1,8 +1,19 @@
-import type { MaterialKind, ProjectileKind } from '../config.ts';
+import type { FeatureFlags, MaterialKind, ProjectileKind } from '../config.ts';
+import type { BossSnapshot } from './bossStateMachine.ts';
 import type { ParticleSlot } from './particles.ts';
+import type { SilhouetteAnchors, SilhouettePoint } from './silhouetteCollider.ts';
 import type { SnowflakeSlot } from './winter.ts';
 
-export type EntityKind = 'ground' | 'wall' | 'block' | 'gloop' | 'tnt' | 'projectile' | 'sandbox_box';
+export type EntityKind =
+  | 'ground'
+  | 'wall'
+  | 'block'
+  | 'gloop'
+  | 'tnt'
+  | 'projectile'
+  | 'sandbox_box'
+  | 'boss_gloop'
+  | 'snowball';
 
 export interface BodyMeta {
   id: string;
@@ -20,6 +31,11 @@ export interface BodyMeta {
   fuseRemaining?: number;
   exploded?: boolean;
   squash?: number;
+  dodgeCandidate?: boolean;
+  dodgeRefX?: number;
+  dodgeThresholdY?: number;
+  hitSilhouette?: boolean;
+  dodged?: boolean;
 }
 
 export interface LevelBlockDef {
@@ -93,8 +109,86 @@ export interface SlingshotSnapshot {
   previewPoints: TrajectoryPoint[];
 }
 
-export type GameMode = 'sandbox' | 'level';
+export type GameMode = 'sandbox' | 'level' | 'shoulders' | 'boss' | 'build';
 export type PlayStatus = 'playing' | 'won' | 'lost';
+
+export interface ShouldersRenderState {
+  phase: 'countdown' | 'active';
+  countdownSeconds: number;
+  contour: readonly SilhouettePoint[];
+  anchors: SilhouetteAnchors;
+  dodgeCount: number;
+}
+
+export interface PowerCooldownState {
+  active: boolean;
+  activeRemaining: number;
+  activeDuration: number;
+  cooldownRemaining: number;
+  cooldownDuration: number;
+  ringProgress: number;
+}
+
+export interface TwoHandRenderState {
+  enabled: boolean;
+  secondaryPresent: boolean;
+  secondaryX: number;
+  secondaryY: number;
+  secondaryPinching: boolean;
+  secondaryOpenPalm: boolean;
+  shield: PowerCooldownState & { x: number; y: number; radius: number };
+  wind: PowerCooldownState & { dir: -1 | 0 | 1 };
+  freeze: PowerCooldownState & { nudgedBodyId: string | null; holdProgress: number };
+}
+
+export interface ChallengeShotRecord {
+  dx: number;
+  dy: number;
+  abilityTick: number | null;
+  waitTicks?: number;
+  kind?: ProjectileKind;
+}
+
+export interface GhostProjectileSample {
+  x: number;
+  y: number;
+  angle: number;
+  kind: ProjectileKind;
+  radius: number;
+}
+
+export interface GhostShotTimeline {
+  frames: GhostProjectileSample[][];
+}
+
+export interface BuildModeRenderState {
+  budgetUsed: number;
+  budgetMax: number;
+  blocksCount: number;
+  maxBlocks: number;
+  gloopsCount: number;
+  maxGloops: number;
+  heldBodyId: string | null;
+  snapped: boolean;
+  snapY: number | null;
+  twoHandRotating: boolean;
+  stable: boolean;
+  stableTicks: number;
+  stableRequiredTicks: number;
+  validationErrors: string[];
+}
+
+export interface ShotHighlightSummary {
+  shotIndex: number;
+  destroyedCount: number;
+  scoreDelta: number;
+}
+
+export interface GhostRenderState {
+  targetScore: number;
+  activeProjectiles: readonly GhostProjectileSample[];
+  trailPoints: readonly TrajectoryPoint[];
+}
 
 export interface RenderBodySnapshot {
   id: string;
@@ -143,8 +237,15 @@ export interface GameRenderState {
   shotPhase: 'ready' | 'flying';
   shotsCompleted: number;
   snowEnabled: boolean;
+  features: FeatureFlags;
   snowflakes: readonly SnowflakeSlot[];
   groundSnowColumns: Float32Array;
+  shoulders?: ShouldersRenderState;
+  boss?: BossSnapshot;
+  twoHand?: TwoHandRenderState;
+  ghost?: GhostRenderState;
+  lastShotSummary?: ShotHighlightSummary;
+  build?: BuildModeRenderState;
 }
 
 export interface GameSoundHooks {

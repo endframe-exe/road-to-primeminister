@@ -1,18 +1,8 @@
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import { CONFIG } from '../config.ts';
 import type { InputFrame, InputSource } from './InputSource.ts';
-import { OneEuroFilter2D } from './oneEuroFilter.ts';
-import {
-  HandLostTracker,
-  PinchHysteresis,
-  applyCursorSensitivity,
-  computeCoverCrop,
-  computeCursorMidpoint,
-  computeHandSpan,
-  computePinchRatio,
-  isOpenPalm,
-  type NormalizedLandmark,
-} from './pinchMath.ts';
+import { DualHandTracker, type DualHandSnapshot } from './dualHandTracker.ts';
+import { type NormalizedLandmark } from './pinchMath.ts';
 import type { HandWorkerInMessage, HandWorkerOutMessage } from './handWorker.ts';
 
 export type HandStatus =
@@ -41,22 +31,14 @@ export interface HandDebugMetrics {
   modelLoadProgress: number;
   pinchOnThreshold: number;
   pinchOffThreshold: number;
+  twoHandsDetected: boolean;
 }
 
 export class HandInput implements InputSource {
   readonly kind = 'hand' as const;
 
   private readonly video: HTMLVideoElement;
-  private readonly filter = new OneEuroFilter2D({
-    minCutoff: CONFIG.hand.oneEuroMinCutoff,
-    beta: CONFIG.hand.oneEuroBeta,
-    dCutoff: CONFIG.hand.oneEuroDCutoff,
-  });
-  private readonly hysteresis = new PinchHysteresis(
-    CONFIG.hand.pinchOnThreshold,
-    CONFIG.hand.pinchOffThreshold,
-  );
-  private readonly lostTracker = new HandLostTracker(CONFIG.hand.handLostHoldMs);
+  private readonly dualTracker = new DualHandTracker();
 
   private stream: MediaStream | null = null;
   private worker: Worker | null = null;
@@ -74,27 +56,15 @@ export class HandInput implements InputSource {
   private lastDispatchMs = 0;
   private lastMainVideoTimestampMs = -1;
 
-  private latestLandmarks: NormalizedLandmark[] | null = null;
-  private latestFrame: InputFrame = {
-    x: CONFIG.display.logicalWidth / 2,
-    y: CONFIG.display.logicalHeight / 2,
-    pinching: false,
-    confidence: 0,
-    t: 0,
-  };
+  private latestSnapshot: DualHandSnapshot = this.dualTracker.poll(0, false);
 
   private detectionTimestamps: number[] = [];
   private lastLatencyMs = 0;
   private lastInferenceMs = 0;
-  private lastPinchRatio = Number.POSITIVE_INFINITY;
-  private handDetected = false;
-  private openPalm = false;
-  private handTooClose = false;
   private lowLight = false;
   private averageLuma = 255;
   private modelLoadProgress = 0;
   private lastLumaCheckMs = 0;
-  private sensitivity: number = CONFIG.hand.sensitivityDefault;
   private lumaCanvas: HTMLCanvasElement | null = null;
   private lumaCtx: CanvasRenderingContext2D | null = null;
 
@@ -170,56 +140,49 @@ export class HandInput implements InputSource {
   }
 
   poll(nowMs = performance.now()): InputFrame {
-    if (this.status !== 'ready') {
-      return {
-        x: CONFIG.display.logicalWidth / 2,
-        y: CONFIG.display.logicalHeight / 2,
-        pinching: false,
-        confidence: 0,
-        t: nowMs,
-      };
-    }
-
-    if (!this.handDetected) {
-      const missingFrame = this.lostTracker.onHandMissing(nowMs);
-      if (!missingFrame.pinching) {
-        this.hysteresis.reset();
-      }
-      this.latestFrame = missingFrame;
-    }
-
-    return { ...this.latestFrame };
+    this.latestSnapshot = this.dualTracker.poll(nowMs, this.status === 'ready');
+    return { ...this.latestSnapshot.primaryFrame };
   }
 
   getLatestLandmarks(): readonly NormalizedLandmark[] | null {
-    return this.latestLandmarks;
+    return this.latestSnapshot.primaryLandmarks;
+  }
+
+  getSecondaryLandmarks(): readonly NormalizedLandmark[] | null {
+    return this.latestSnapshot.secondaryLandmarks;
   }
 
   getVideoElement(): HTMLVideoElement {
     return this.video;
   }
 
+  setAnchorX(anchorX: number): void {
+    this.dualTracker.setAnchorX(anchorX);
+  }
+
+  setAllowAimLock(allow: boolean): void {
+    this.dualTracker.setAllowAimLock(allow);
+  }
+
   setPinchThresholds(onThreshold: number, offThreshold: number): void {
-    this.hysteresis.setThresholds(onThreshold, offThreshold);
+    this.dualTracker.setPinchThresholds(onThreshold, offThreshold);
   }
 
   getPinchThresholds(): { onThreshold: number; offThreshold: number } {
-    return this.hysteresis.getThresholds();
+    return this.dualTracker.getPinchThresholds();
   }
 
   setSensitivity(sensitivity: number): void {
-    this.sensitivity = Math.max(
-      CONFIG.hand.sensitivityMin,
-      Math.min(CONFIG.hand.sensitivityMax, sensitivity),
-    );
+    this.dualTracker.setSensitivity(sensitivity);
   }
 
   getSensitivity(): number {
-    return this.sensitivity;
+    return this.dualTracker.getSensitivity();
   }
 
   getMetrics(nowMs = performance.now()): HandDebugMetrics {
     this.pruneDetectionTimestamps(nowMs);
+    const snap = this.latestSnapshot;
     return {
       status: this.status,
       errorDetail: this.errorDetail,
@@ -228,16 +191,17 @@ export class HandInput implements InputSource {
       detectionRateHz: this.detectionTimestamps.length,
       latencyMs: this.lastLatencyMs,
       inferenceMs: this.lastInferenceMs,
-      pinchRatio: this.lastPinchRatio,
-      pinching: this.latestFrame.pinching,
-      handDetected: this.handDetected,
-      openPalm: this.openPalm,
-      handTooClose: this.handTooClose,
+      pinchRatio: snap.primaryPinchRatio,
+      pinching: snap.primaryFrame.pinching,
+      handDetected: snap.primaryDetected,
+      openPalm: snap.primaryOpenPalm,
+      handTooClose: snap.primaryHandTooClose,
       lowLight: this.lowLight,
       averageLuma: this.averageLuma,
       modelLoadProgress: this.modelLoadProgress,
-      pinchOnThreshold: this.hysteresis.getThresholds().onThreshold,
-      pinchOffThreshold: this.hysteresis.getThresholds().offThreshold,
+      pinchOnThreshold: snap.pinchThresholds.onThreshold,
+      pinchOffThreshold: snap.pinchThresholds.offThreshold,
+      twoHandsDetected: snap.primaryDetected && snap.secondaryDetected,
     };
   }
 
@@ -292,9 +256,7 @@ export class HandInput implements InputSource {
       this.stream = null;
     }
     this.video.srcObject = null;
-    this.filter.reset();
-    this.hysteresis.reset();
-    this.lostTracker.reset();
+    this.dualTracker.reset();
   }
 
   private setStatus(status: HandStatus, detail: string | null): void {
@@ -407,7 +369,7 @@ export class HandInput implements InputSource {
 
         if (msg.type === 'result') {
           this.inFlight = false;
-          this.handleDetectionResult(msg.landmarks, msg.timestampMs, msg.inferenceMs);
+          this.handleDetectionResult(msg.hands, msg.timestampMs, msg.inferenceMs);
           return;
         }
 
@@ -568,15 +530,15 @@ export class HandInput implements InputSource {
       const safeTimestamp = Math.max(this.lastMainVideoTimestampMs + 1, Math.round(nowMs));
       this.lastMainVideoTimestampMs = safeTimestamp;
       const result = this.mainLandmarker.detectForVideo(this.video, safeTimestamp);
-      const landmarks = result.landmarks?.[0]
-        ? result.landmarks[0].map((lm) => ({ x: lm.x, y: lm.y, z: lm.z }))
-        : null;
-      this.handleDetectionResult(landmarks, nowMs, performance.now() - startMs);
+      const hands: NormalizedLandmark[][] = (result.landmarks ?? []).map((hand) =>
+        hand.map((lm) => ({ x: lm.x, y: lm.y, z: lm.z })),
+      );
+      this.handleDetectionResult(hands, nowMs, performance.now() - startMs);
     }
   }
 
   private handleDetectionResult(
-    landmarks: NormalizedLandmark[] | null,
+    rawHands: readonly (readonly NormalizedLandmark[])[],
     captureTimestampMs: number,
     inferenceMs: number,
   ): void {
@@ -586,49 +548,10 @@ export class HandInput implements InputSource {
     this.detectionTimestamps.push(nowMs);
     this.pruneDetectionTimestamps(nowMs);
 
-    this.latestLandmarks = landmarks;
-
-    if (!landmarks || landmarks.length < 21) {
-      this.handDetected = false;
-      this.openPalm = false;
-      this.handTooClose = false;
-      this.lastPinchRatio = Number.POSITIVE_INFINITY;
-      return;
-    }
-
-    this.handDetected = true;
     const vw = this.video.videoWidth || CONFIG.display.logicalWidth;
     const vh = this.video.videoHeight || CONFIG.display.logicalHeight;
-    const crop = computeCoverCrop(vw, vh, CONFIG.display.logicalWidth, CONFIG.display.logicalHeight);
-    const midpoint = computeCursorMidpoint(landmarks, crop);
-    if (!midpoint) {
-      this.handDetected = false;
-      this.openPalm = false;
-      this.handTooClose = false;
-      return;
-    }
-
-    const mapped = applyCursorSensitivity(midpoint.x, midpoint.y, this.sensitivity);
-    const filtered = this.filter.filter(mapped.x, mapped.y, nowMs);
-    const clampedX = Math.max(0, Math.min(CONFIG.display.logicalWidth, filtered.x));
-    const clampedY = Math.max(0, Math.min(CONFIG.display.logicalHeight, filtered.y));
-
-    const aspectRatio = vw / vh;
-    const ratio = computePinchRatio(landmarks, aspectRatio);
-    this.lastPinchRatio = ratio;
-    const pinching = this.hysteresis.update(ratio);
-
-    const span = computeHandSpan(landmarks, aspectRatio);
-    this.handTooClose = span > CONFIG.hand.handTooCloseSpan;
-    this.openPalm = isOpenPalm(landmarks, aspectRatio);
-
-    this.latestFrame = this.lostTracker.onHandDetected({
-      x: clampedX,
-      y: clampedY,
-      pinching,
-      confidence: 1,
-      t: nowMs,
-    });
+    this.dualTracker.processDetections(rawHands, vw, vh, nowMs);
+    this.latestSnapshot = this.dualTracker.poll(nowMs, this.status === 'ready');
   }
 
   private sampleVideoLuminance(): void {

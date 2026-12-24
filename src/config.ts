@@ -40,7 +40,7 @@ export const CONFIG = {
   hand: {
     modelPath: '/models/hand_landmarker.task',
     wasmPath: '/wasm',
-    numHands: 1,
+    numHands: 2,
     minHandDetectionConfidence: 0.5,
     minHandPresenceConfidence: 0.5,
     minTrackingConfidence: 0.5,
@@ -76,6 +76,78 @@ export const CONFIG = {
     pinchRingMaxRadius: 28,
     pinchFlashDurationMs: 220,
     fingertipSparkleCount: 45,
+  },
+
+  segmentation: {
+    modelPath: '/models/selfie_segmenter_landscape.tflite',
+    wasmPath: '/wasm',
+    targetFps: 12,
+    fallbackTargetFps: 8,
+    gridCols: 48,
+    gridRows: 27,
+    colliderColumns: 24,
+    emaAlpha: 0.45,
+    onThreshold: 0.52,
+    offThreshold: 0.42,
+    heightDeadbandPx: 2.5,
+    maxColliderStepPx: 5,
+    surfaceRestitution: 0.42,
+    countdownSeconds: 3.0,
+    dodgeShiftPx: 52,
+    dodgeBonusScore: 250,
+    minSilhouetteCoverage: 0.04,
+  },
+
+  face: {
+    modelPath: '/models/blaze_face_short_range.tflite',
+    wasmPath: '/wasm',
+    targetFps: 6,
+    minDetectionConfidence: 0.5,
+    minSuppressionThreshold: 0.3,
+  },
+
+  boss: {
+    baseX: 350,
+    radius: 56,
+    maxHp: 240,
+    phase2HpThreshold: 160,
+    phase3HpThreshold: 80,
+    iceShieldMaxHp: 65,
+    reactionDelayMs: 300,
+    duckDropPx: 54,
+    leanShiftPx: 48,
+    poseSmoothRate: 11,
+    snowballIntervalSeconds: 2.1,
+    snowballRadius: 16,
+    snowballSpeed: 9.5,
+    handBlockRadius: 68,
+    blockBonusScore: 150,
+    defeatSlowMoScale: 0.25,
+    defeatSlowMoDurationSeconds: 1.5,
+    bubbleDurationSeconds: 2.2,
+    projectiles: ['plain', 'bomb', 'dart', 'splitter', 'plain', 'bomb'] as const,
+  },
+
+  twoHand: {
+    slotMatchMaxDistPx: 360,
+    shieldRadius: 88,
+    shieldActivationMs: 80,
+    shieldMaxDurationSeconds: 2.6,
+    shieldCooldownSeconds: 4.0,
+    shieldDeflectMinSpeed: 7.5,
+    shieldDeflectMaxSpeed: 16,
+    shieldSnowballReturnDamage: 25,
+    windMinSwipeSpeedPxPerSec: 900,
+    windMinSwipeDxPx: 65,
+    windSwipeWindowMs: 140,
+    windDurationSeconds: 1.4,
+    windCooldownSeconds: 4.5,
+    windForceScale: 0.00125,
+    freezeHoldTriggerMs: 220,
+    freezeDurationSeconds: 2.0,
+    freezeCooldownSeconds: 7.5,
+    nudgeGrabRadiusPx: 105,
+    nudgeMaxDisplacementPx: 115,
   },
 
   effects: {
@@ -292,7 +364,96 @@ export const CONFIG = {
     customLevelsKey: 'pinch-siege-custom-levels-v1',
     settingsKey: 'pinch-siege-settings-v1',
   },
+
+  challenge: {
+    formatVersion: 2,
+    hashPrefix: '#challenge=',
+    buildHashPrefix: '#fortress=',
+  },
+
+  build: {
+    totalBudget: 120,
+    maxBlocks: 10,
+    maxGloops: 4,
+    minGloops: 1,
+    costs: {
+      glass: 10,
+      wood: 12,
+      stone: 18,
+      tnt: 20,
+      gloop: 15,
+    },
+    grabPaddingPx: 28,
+    snapThresholdPx: 22,
+    alignSnapPx: 10,
+    angleSnapDeg: 15,
+    angleSnapToleranceDeg: 4.5,
+    stableRequiredTicks: 40,
+    zoneMinX: 720,
+    zoneMaxX: 1540,
+    projectiles: ['plain', 'splitter', 'bomb', 'dart'] as const,
+  },
+
+  highlights: {
+    outputWidth: 1080,
+    outputHeight: 1920,
+    reactionBufferMs: 4000,
+    reactionMaxFrames: 48,
+    reactionSampleIntervalMs: 80,
+    reactionWidth: 320,
+    reactionHeight: 180,
+    slowMoScale: 0.45,
+    minDestroyedBodies: 3,
+    minShotScore: 1400,
+    offerDurationMs: 9000,
+  },
+
+  shout: {
+    fftSize: 512,
+    defaultNoiseFloorRms: 0.025,
+    defaultThresholdRms: 0.14,
+    calibrationDurationMs: 2000,
+    noiseFloorMultiplier: 3.2,
+    noiseAdditiveMargin: 0.065,
+    minThresholdRms: 0.06,
+    maxThresholdRms: 0.6,
+    selfDuckWindowMs: 260,
+    selfDuckMultiplier: 2.2,
+    holdFramesRequired: 2,
+    cooldownMs: 450,
+  },
+
+  features: {
+    winterSnow: true,
+    winterArt: true,
+    frostedHandOverlay: true,
+    screenEffects: true,
+    selfieSegmentation: true,
+    bossFight: true,
+    twoHandPowers: true,
+    highlights: false,
+    shoutDetonate: false,
+  },
 } as const;
+
+export type FeatureFlagKey = keyof typeof CONFIG.features;
+export type FeatureFlags = Record<FeatureFlagKey, boolean>;
+
+export const FEATURE_FLAG_SPECS: ReadonlyArray<{
+  key: FeatureFlagKey;
+  label: string;
+  testId: string;
+}> = [
+  { key: 'winterSnow', label: 'Snow', testId: 'snow-toggle' },
+  { key: 'winterArt', label: 'Winter Art', testId: 'flag-winterArt' },
+  { key: 'frostedHandOverlay', label: 'Hand Frost FX', testId: 'flag-frostedHandOverlay' },
+  { key: 'screenEffects', label: 'Screen FX', testId: 'flag-screenEffects' },
+  { key: 'selfieSegmentation', label: 'Selfie Seg', testId: 'flag-selfieSegmentation' },
+  { key: 'bossFight', label: 'Boss Fight', testId: 'flag-bossFight' },
+  { key: 'twoHandPowers', label: 'Two-Hand Powers', testId: 'flag-twoHandPowers' },
+  { key: 'highlights', label: 'Highlights', testId: 'flag-highlights' },
+  { key: 'shoutDetonate', label: 'Shout Bomb', testId: 'flag-shoutDetonate' },
+];
 
 export type MaterialKind = keyof typeof CONFIG.materials;
 export type ProjectileKind = keyof typeof CONFIG.projectiles;

@@ -1,4 +1,4 @@
-import { CONFIG } from '../config.ts';
+import { CONFIG, type FeatureFlagKey, type FeatureFlags } from '../config.ts';
 import {
   validateLevelDefinition,
   type Handedness,
@@ -11,23 +11,31 @@ export interface UserSettings {
   slingshotHeight: SlingshotHeight;
   sensitivity: number;
   snowEnabled: boolean;
+  featureFlags: FeatureFlags;
   pinchOnThreshold?: number;
   pinchOffThreshold?: number;
+  shoutNoiseFloor?: number;
+  shoutThreshold?: number;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
   handedness: 'right',
   slingshotHeight: 'middle',
   sensitivity: CONFIG.hand.sensitivityDefault,
-  snowEnabled: CONFIG.winter.snowEnabledDefault,
+  snowEnabled: CONFIG.features.winterSnow,
+  featureFlags: { ...CONFIG.features },
 };
 
 export function loadSettings(): UserSettings {
   const storage = getSafeStorage();
-  if (!storage) return { ...DEFAULT_SETTINGS };
+  if (!storage) {
+    return { ...DEFAULT_SETTINGS, featureFlags: { ...DEFAULT_SETTINGS.featureFlags } };
+  }
   try {
     const raw = storage.getItem(CONFIG.storage.settingsKey);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) {
+      return { ...DEFAULT_SETTINGS, featureFlags: { ...DEFAULT_SETTINGS.featureFlags } };
+    }
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const handedness: Handedness = parsed.handedness === 'left' ? 'left' : 'right';
     const slingshotHeight: SlingshotHeight =
@@ -38,8 +46,21 @@ export function loadSettings(): UserSettings {
       typeof parsed.sensitivity === 'number' && Number.isFinite(parsed.sensitivity)
         ? Math.max(CONFIG.hand.sensitivityMin, Math.min(CONFIG.hand.sensitivityMax, parsed.sensitivity))
         : CONFIG.hand.sensitivityDefault;
-    const snowEnabled =
-      typeof parsed.snowEnabled === 'boolean' ? parsed.snowEnabled : CONFIG.winter.snowEnabledDefault;
+
+    const featureFlags: FeatureFlags = { ...CONFIG.features };
+    if (typeof parsed.featureFlags === 'object' && parsed.featureFlags !== null) {
+      const ff = parsed.featureFlags as Record<string, unknown>;
+      for (const key of Object.keys(CONFIG.features) as FeatureFlagKey[]) {
+        if (typeof ff[key] === 'boolean') {
+          featureFlags[key] = ff[key] as boolean;
+        }
+      }
+    }
+    if (typeof parsed.snowEnabled === 'boolean' && (typeof parsed.featureFlags !== 'object' || parsed.featureFlags === null || typeof (parsed.featureFlags as Record<string, unknown>).winterSnow !== 'boolean')) {
+      featureFlags.winterSnow = parsed.snowEnabled;
+    }
+    const snowEnabled = featureFlags.winterSnow;
+
     const pinchOnThreshold =
       typeof parsed.pinchOnThreshold === 'number' && Number.isFinite(parsed.pinchOnThreshold)
         ? parsed.pinchOnThreshold
@@ -48,16 +69,27 @@ export function loadSettings(): UserSettings {
       typeof parsed.pinchOffThreshold === 'number' && Number.isFinite(parsed.pinchOffThreshold)
         ? parsed.pinchOffThreshold
         : undefined;
+    const shoutNoiseFloor =
+      typeof parsed.shoutNoiseFloor === 'number' && Number.isFinite(parsed.shoutNoiseFloor)
+        ? parsed.shoutNoiseFloor
+        : undefined;
+    const shoutThreshold =
+      typeof parsed.shoutThreshold === 'number' && Number.isFinite(parsed.shoutThreshold)
+        ? parsed.shoutThreshold
+        : undefined;
     return {
       handedness,
       slingshotHeight,
       sensitivity,
       snowEnabled,
+      featureFlags,
       pinchOnThreshold,
       pinchOffThreshold,
+      shoutNoiseFloor,
+      shoutThreshold,
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, featureFlags: { ...DEFAULT_SETTINGS.featureFlags } };
   }
 }
 

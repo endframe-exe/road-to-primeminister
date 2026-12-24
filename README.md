@@ -1,12 +1,12 @@
 # Pinch Siege
 
-A webcam, hand-tracked slingshot physics game that runs **100% locally in the browser** using Vite, strict TypeScript, Canvas 2D, Matter.js, and MediaPipe `HandLandmarker`.
+A webcam, hand-tracked slingshot physics game that runs **100% locally in the browser** using Vite, strict TypeScript, Canvas 2D, Matter.js, and bundled MediaPipe Vision models (`HandLandmarker`, `ImageSegmenter`, `FaceDetector`).
 
 ## Setup
 
 Prerequisites:
 - Node.js 20+ (LTS)
-- A modern Chromium/Edge/Chrome browser (HTTPS or `localhost` required for webcam access)
+- A modern Chromium/Edge/Chrome browser (HTTPS or `localhost` required for webcam and microphone access)
 
 ```bash
 npm install
@@ -17,46 +17,73 @@ npm run dev
 
 ```bash
 npm run typecheck   # Strict TypeScript check
-npm test            # Vitest unit tests + 12-level headless stability/solvability suite
+npm test            # Vitest unit tests + 12-level headless stability/solvability suite (16 files, 82 tests)
 npm run build       # Production build into dist/
-npm run test:e2e    # Playwright end-to-end browser tests
+npm run test:e2e    # Playwright end-to-end + feature-flag matrix suite (19 tests)
 ```
 
-## Controls
+## Controls & Modes
 
 ### Webcam Hand Mode (Default)
-- **Move cursor**: Move your hand; cursor tracks the midpoint between thumb tip and index tip, smoothed with a One Euro filter.
-- **Pinch & relative aim**: Pinch anywhere in the slingshot half of the screen, pull back relative to where you pinched (clamped to `180 px`), and open your fingers to fire.
-- **Central comfort region & Sensitivity**: Adjust the **Sens** slider (`1.0x–2.5x`, default `1.5x`) so comfortable hand motion in the center of the camera reaches the entire playfield without approaching frame edges.
-- **Slingshot Height**: Cycle **Height** (`Low`, `Middle`, `High`) to position the pouch comfortably above the snowy mound (`Middle` defaults to `52%` height).
-- **Mid-air ability**: Perform a **second pinch** while a projectile is in flight (`Splitter` splits into 3, `Dart` boosts speed, `Bomb` detonates, `Boomer` reverses horizontally).
-- **Pause**: Hold an open palm steady for `10 s` (or press `Esc` / click **Pause**).
-- **Mouse-free menu navigation**: Hover the cursor over any menu button or level card for `1.0 s` to select it.
-- **Calibration**: Click **Calibrate** and pinch/open 3 times to personalize your pinch on/off thresholds.
-- **Handedness**: Defaults to **Right-Handed** (slingshot on the right side for right-hand webcam aiming); toggle **Left-Handed** to place the slingshot on the left.
+- **Move & Pinch**: Cursor tracks the midpoint between thumb tip and index tip (One Euro filtered). Pinch anywhere in the slingshot half to grab the pouch, pull back relative to your grab point (`180 px` cap), and open fingers to fire (using a `150 ms` release buffer to avoid finger-opening drift).
+- **Sensitivity & Slingshot Height**: Adjust **Sensitivity** (`1.0x–2.5x`, default `1.5x`) and cycle **Height** (`Low`, `Middle`, `High`) in Settings.
+- **Mid-Air Abilities**: Perform a **new second pinch** in flight (`Splitter` splits into 3, `Dart` boosts speed, `Bomb` detonates, `Boomer` reverses horizontally).
+- **Pause & Hover**: Hold an open palm for `10 s` (or press `Esc` / click **Pause**). Hover over any menu button or level card for `1.0 s` to select without a mouse.
+- **Calibration**: Run **Calibrate Hand** (3 pinch/open cycles) in Settings. Toggle **Right-Handed / Left-Handed** anytime.
 
-### Mouse & Touch Fallback
-- Click **Play with Mouse** (or open `/?input=mouse`) to aim with mouse/touch (`press = pinch`).
-- **Debug overlay**: Press `D` (or click **Debug (D)**) to toggle FPS, physics tick count, detection rate, latency, and pinch ratio.
-- **Level Editor**: Place, move, delete (`Delete`/`Backspace` or tool), test, export JSON, and import JSON.
-- **Extras**: Interactive **Tutorial**, **Daily** seeded challenge, **2P Versus** turn mode, **Right/Left-Handed** layout toggle, **Mute**, and **Save Last Shot** (records via `MediaRecorder` only when pressed).
+### Two-Hand Tracking & Powers
+- Tracking `numHands: 2`: whichever hand pinches the pouch remains locked as your aiming hand until release (`DualHandTracker` prevents mid-drag swaps).
+- With your **other hand** (each has a live cooldown ring):
+  - **Open palm held up**: Frost **Shield** deflects falling debris and Boss snowballs.
+  - **Fast sideways swipe**: **Wind Gust** bends the flying shot left or right.
+  - **Pinch and hold**: **Time Freeze** for `2.0 s` + lets you nudge strictly **one** block.
 
-## Tuning Guide
+### Game Modes
+- **12 Campaign Levels & Daily Challenge**: Progressive winter levels (including **The Fortress**) plus a date-seeded Daily Challenge.
+- **On Your Shoulders (Body Mode)**: `ImageSegmenter` silhouette turns your head and shoulders into live collision surfaces after a 3-second hold-still countdown; lean away from falling hazards for dodge bonus points.
+- **Boss Fight: King Gloop**: Tracks your face at `6 Hz`, reacts to your preview line after a `300 ms` delay (quick flicks beat him), and cycles through **Exposed**, **Ice Shield**, and **Snowball Throws** (block with hand/shield), ending in slow-motion defeat.
+- **Build & Stack (`Create -> Build & Stack`)**: Pick up blocks with a pinch, snap cleanly onto surfaces, steer rotation with two hands (`Q`/`E` fallback), respect the block/Gloop credit budget, and share stable towers via a `#fortress=` URL hash.
+- **Challenge a Friend**: After any built-in or Daily level, generate a deterministic `#challenge=` link holding level ID, seed, and shot vectors so a friend sees your **GHOST** projectiles and tries to beat your score.
+- **2P Versus, Sandbox & Level Editor**: Turn-based two-player mode, box sandbox, and JSON import/export Level Editor.
 
-All gameplay, physics, tracking, and audio constants live in `src/config.ts`:
-- `CONFIG.display` / `CONFIG.loop`: `1600x900` logical resolution, `1/60 s` fixed timestep, `KeyD` debug toggle.
-- `CONFIG.hand`: `pinchOnThreshold` (`0.35`), `pinchOffThreshold` (`0.50`), `handLostHoldMs` (`250 ms`), One Euro filter (`oneEuroMinCutoff`, `oneEuroBeta`, `oneEuroDCutoff`), `sensitivityDefault` (`1.5`), `webcamOpacity` (`0.86`), `webcamDarkenAlpha` (`0.16`), `lowLightLumaThreshold`, `handTooCloseSpan`, `openPalmPauseMs` (`10000 ms`), `hoverSelectMs` (`1000 ms`).
-- `CONFIG.slingshot`: `anchorX` (`352`, `22%` width), `heightPresets` (`low: 540`, `middle: 468`, `high: 378`), `maxPull` (`180 px`), `minPull` (`25 px`), `launchSpeedMultiplier`, `aimBufferMs` (`150 ms`), `aimReleaseLookbackMs` (`80 ms`).
-- `CONFIG.materials`, `CONFIG.gloop`, `CONFIG.tnt`, `CONFIG.projectiles`: Densities, health, damage thresholds, explosion radii/forces, and projectile abilities.
-- `CONFIG.effects` & `CONFIG.audio`: Pooled particle cap (`140`), screen shake, slow-motion trigger distance/scale, webcam darkening alpha, and WebAudio gain/cooldowns.
+### Optional Audio & Video Features (Default OFF)
+- **Highlights (`Settings -> Highlights`)**: Keeps a short (`4 s` / `48`-frame) **in-memory-only** rolling webcam reaction buffer while enabled. When a shot destroys many objects at once, offers **Save highlight** to export a vertical **`1080×1920`** slow-motion `.webm` with your score and reaction—recording only on button press and never uploading anything.
+- **Shout Bomb (`Settings -> Shout Bomb`)**: Reads live WebAudio microphone RMS volume only (never records audio or runs speech recognition), includes a 2-second **Room Noise Cal** step, and temporarily elevates thresholds during game sounds so explosions don't self-trigger. Pinch still detonates Bomb if mic is off or denied.
+
+## Tuning Guide & Adaptive Quality
+
+All tuning numbers and feature flags live in `src/config.ts`:
+- `CONFIG.display` / `CONFIG.loop`: `1600×900` letterboxed canvas, fixed `1/60 s` physics timestep.
+- `CONFIG.hand`, `CONFIG.slingshot`, `CONFIG.twoHand`: pinch thresholds (`0.35`/`0.50`), `250 ms` loss hold, One Euro filter, sensitivity, shield/wind/freeze durations & cooldowns.
+- `CONFIG.segmentation`, `CONFIG.face`, `CONFIG.boss`: worker target rates (`12 Hz` seg, `6 Hz` face), reaction delay (`300 ms`), boss phases.
+- `CONFIG.build`, `CONFIG.highlights`, `CONFIG.shout`, `CONFIG.challenge`: budget limits, `1080×1920` compositor constants, `450 ms` shout cooldown + `2.2x` self-ducking, format `v2`.
+- `CONFIG.features`: toggleable in Settings (`winterSnow`, `winterArt`, `frostedHandOverlay`, `screenEffects`, `selfieSegmentation`, `bossFight`, `twoHandPowers`, `highlights`, `shoutDetonate`).
+- **Automatic Adaptive Quality (`AdaptiveQualityGovernor`, 45 fps floor)**: monitors frame interval & active CPU work time and automatically steps `'high' -> 'medium' -> 'low'` if sustained FPS drops below `45 fps`, reducing snowfall density (`100% -> 50% -> 20%`), particles, hand sparkles, and Segmentation/Face worker rates (`12/6 Hz -> 8/4 Hz -> 6/3 Hz`).
+
+## Measured App Performance (Chromium E2E + Vitest)
+
+Measured on the live Vite app in headless Chromium (`tests/e2e/perfMatrix.spec.ts`, `D` key debug split telemetry; note headless CI uses software compositing so CPU main-thread work time `workAvgMs` reflects app cost directly):
+
+| Scenario / Clash Check | CPU Work Avg | CPU P95 | CPU Headroom | Quality Tier |
+| --- | --- | --- | --- | --- |
+| Every Feature Flag (`OFF` & `ON`, all 9 flags) | `0.70 – 1.33 ms` | `< 2.0 ms` | `240+ fps` (`< 22.2 ms` budget) | `high` |
+| Body Mode (`shoulders`) + Snow (`winterSnow` + `winterArt`) | `1.12 ms` | `1.70 ms` | `240+ fps` (`rAF 16.7 ms`) | `high` |
+| Two Hands (`twoHandPowers`) + Pinch Calibration Modal | `1.15 ms` | `1.70 ms` | `240+ fps` | `high` |
+| Boss Fight (`King Gloop`) + Voice (`Shout Bomb` WebAudio) | `1.63 ms` | `2.80 ms` | `240+ fps` | `high` |
+| Headless 100-Body Winter Physics Stress (`vitest`) | `2.14 ms` | `7.47 ms` | `< 16.67 ms` (`60 fps` budget) | — |
 
 ## Privacy Note
 
-- **Camera frames never leave your device.** Hand detection runs locally using bundled WASM files (`public/wasm/`) and the local model (`public/models/hand_landmarker.task`)—no CDN requests and no analytics.
-- **Save Last Shot** uses `MediaRecorder` only when you click **Save Last Shot**, and downloads the `.webm` clip directly to your device without uploading anything.
+- **No servers, no telemetry, no analytics.** All hand, body, face, and audio processing runs strictly inside your browser using self-hosted WASM/TFLite models in `public/wasm/` and `public/models/`.
+- **Zero camera data in share links**: `#challenge=` and `#fortress=` URL hashes store only level IDs, seeds, block definitions, and shot launch vectors, and explicitly reject tampered media fields or older link versions.
+- **No unprompted recording**: Highlights (`Highlights: OFF` by default) buffer only a capped `4 s` in-memory ring when opted in, export `.webm` files only when **Save highlight** or **Save Last Shot** is pressed, and never transmit data off-device.
 
-## Offline PWA & Static HTTPS Deployment
+## What You Must Test By Hand (Physical Hardware)
 
-- Manifest: `public/manifest.webmanifest`
-- Service Worker: `public/sw.js` (caches app shell, WASM files, and `hand_landmarker.task` for offline use)
-- Deploy configs included for HTTPS static hosts: `vercel.json`, `netlify.toml`, and `public/_headers`.
+Automated tests verify deterministic physics, workers, URL codecs, UI states, and mocked camera/mic flows in Chromium; test these directly with real hardware before shipping:
+1. **Real Hand & Two-Hand Crossing**: Play with two physical hands visible to verify persistent slot tracking across arm crossings, aiming lock until release, Open-Palm Shield deflection, Sideways Swipe Wind Gust, and Pinch-Hold 2 s Time Freeze + block nudge.
+2. **Real Body Mode + Snow FPS**: Launch **On Your Shoulders** with **Snow: ON** on a real webcam (`D` overlay visible) to verify live `ImageSegmenter` + `HandLandmarker` dual-model FPS stays >= `45 fps` (or automatically steps quality tier if laptop CPU/GPU saturates) and stacks rest steadily on your real head/shoulders.
+3. **Real Boss Fight Gaze + Flick Timing**: Play **King Gloop** with a real webcam to verify pupil tracking follows your actual head movement and `300 ms` dodge timing feels fair against natural flick throws.
+4. **Real Room Noise Calibration + Speaker Echo**: Turn on **Shout Bomb**, run **Room Noise Cal** in a normal room, fire **Bomb** with laptop speakers unmuted to confirm explosions don't self-detonate the Bomb, then shout to detonate.
+5. **Real 1080×1920 Webcam Highlight Playback**: Turn **Highlights: ON**, smash a multi-block Glass/TNT shot with a real webcam, press **Save highlight**, and open the downloaded `.webm` to inspect slow-motion framing and your mirrored facial reaction.
+6. **Build & Stack & Cross-Device Links**: Pinch, snap, and two-hand rotate blocks in **Build & Stack**, wait for settlement, share both `#fortress=` and `#challenge=` links across two browser windows, and verify a friend sees ghost projectiles / attacks your stacked tower cleanly.

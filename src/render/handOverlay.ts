@@ -45,6 +45,7 @@ export interface HandOverlayUpdateParams {
   logicalWidth: number;
   logicalHeight: number;
   reducedMotion: boolean;
+  suppressHint?: boolean;
 }
 
 export interface HandOverlaySnapshot {
@@ -151,9 +152,11 @@ export class HandOverlayController {
       if (this.visibilityAlpha <= 0.005) {
         this.hasPose = false;
       }
-      if (this.missingDurationMs >= CONFIG.hand.overlayHintDelayMs) {
+      if (!params.suppressHint && this.missingDurationMs >= CONFIG.hand.overlayHintDelayMs) {
         const hintFadeIn = dtMs / Math.max(1, CONFIG.hand.overlayHintFadeMs);
         this.hintAlpha = Math.min(1, this.hintAlpha + hintFadeIn);
+      } else if (params.suppressHint) {
+        this.hintAlpha = 0;
       }
       this.resetPrevTips();
     }

@@ -10,6 +10,15 @@ export class SoundEngine implements GameSoundHooks {
   private lastImpactMs = 0;
   private lastCrunchMs = 0;
   private lastBellMs = 0;
+  private onSoundPlayed?: (durationMs: number) => void;
+
+  setOnSoundPlayed(cb?: (durationMs: number) => void): void {
+    this.onSoundPlayed = cb;
+  }
+
+  private emitDuck(durationMs: number): void {
+    this.onSoundPlayed?.(durationMs);
+  }
 
   isMuted(): boolean {
     return this.muted;
@@ -69,6 +78,7 @@ export class SoundEngine implements GameSoundHooks {
     gain.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.06);
+    this.emitDuck(60);
   }
 
   onLaunch(kind: ProjectileKind): void {
@@ -95,6 +105,7 @@ export class SoundEngine implements GameSoundHooks {
     gain.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.24);
+    this.emitDuck(240);
   }
 
   onImpact(material: MaterialKind | 'gloop' | 'tnt' | 'ground', intensity: number): void {
@@ -137,6 +148,7 @@ export class SoundEngine implements GameSoundHooks {
     gain.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.12);
+    this.emitDuck(120);
   }
 
   onBlockBreak(material: MaterialKind): void {
@@ -160,6 +172,7 @@ export class SoundEngine implements GameSoundHooks {
         osc.start(t);
         osc.stop(t + 0.16);
       }
+      this.emitDuck(160);
       return;
     }
 
@@ -176,6 +189,7 @@ export class SoundEngine implements GameSoundHooks {
       g.connect(this.masterGain);
       osc.start(t);
       osc.stop(t + 0.14);
+      this.emitDuck(140);
       return;
     }
 
@@ -192,6 +206,7 @@ export class SoundEngine implements GameSoundHooks {
     g.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.22);
+    this.emitDuck(220);
   }
 
   onGloopDestroy(): void {
@@ -211,6 +226,7 @@ export class SoundEngine implements GameSoundHooks {
     g.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.15);
+    this.emitDuck(150);
   }
 
   onTntExplode(): void {
@@ -231,6 +247,7 @@ export class SoundEngine implements GameSoundHooks {
     g.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.36);
+    this.emitDuck(360);
   }
 
   onSnowCrunch(intensity = 0.6): void {
@@ -249,6 +266,7 @@ export class SoundEngine implements GameSoundHooks {
         this.playNoiseBurst(this.ctx, 3400, 'bandpass', 0.06, peak * 0.7);
       }
     }, 28);
+    this.emitDuck(100);
   }
 
   onWinterBell(pitchScale = 1): void {
@@ -281,6 +299,7 @@ export class SoundEngine implements GameSoundHooks {
       osc.start(t);
       osc.stop(t + dur + 0.02);
     }
+    this.emitDuck(420);
   }
 
   private playNoiseBurst(

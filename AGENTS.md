@@ -28,4 +28,5 @@ A webcam, hand-tracked slingshot physics game that runs fully in the browser.
 - npm run typecheck, npm test and npm run build all pass.
 - You opened the app in the browser and verified the acceptance criteria.
 - List what you could not verify, especially anything needing a real hand.
+- Commit and push all verified changes to `origin` (https://github.com/endframe-exe/road-to-primeminister.git) after every prompt that modifies the repository.
 - Do not start the next feature.

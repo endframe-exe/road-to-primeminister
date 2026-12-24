@@ -1,8 +1,18 @@
 import { CONFIG, type ProjectileKind } from '../config.ts';
-import type { GameRenderState, RenderBodySnapshot } from '../game/types.ts';
+import type { BossSnapshot } from '../game/bossStateMachine.ts';
+import type {
+  GameRenderState,
+  GhostRenderState,
+  PowerCooldownState,
+  RenderBodySnapshot,
+  ShouldersRenderState,
+  TwoHandRenderState,
+} from '../game/types.ts';
 import type { SnowflakeSlot } from '../game/winter.ts';
+import type { FaceMetrics } from '../input/FaceTracker.ts';
 import type { HandDebugMetrics } from '../input/HandInput.ts';
 import type { InputFrame } from '../input/InputSource.ts';
+import type { SegmentationMetrics } from '../input/SegmentationTracker.ts';
 import { computeCoverCrop, type NormalizedLandmark } from '../input/pinchMath.ts';
 import { HandOverlayController, type HandOverlaySnapshot } from './handOverlay.ts';
 
@@ -13,18 +23,32 @@ export interface RenderOverlayInfo {
   inputFrame: InputFrame;
   handVideo: HTMLVideoElement | null;
   handLandmarks: readonly NormalizedLandmark[] | null;
+  secondaryHandLandmarks?: readonly NormalizedLandmark[] | null;
   handMetrics: HandDebugMetrics | null;
+  segmentationMetrics?: SegmentationMetrics | null;
+  faceMetrics?: FaceMetrics | null;
   editorDraftBodies?: readonly EditorGhostItem[];
   hoverProgress?: number;
   openPalmProgress?: number;
   dtSeconds?: number;
+  snowQualityScale?: number;
+  disableSparkles?: boolean;
+  qualityTier?: string;
   frameTimes?: {
     avgMs: number;
     p95Ms: number;
     workAvgMs?: number;
     workP95Ms?: number;
+    handDetectionMs?: number;
+    handDetectionAvgMs?: number;
+    segmentationMs?: number;
+    segmentationAvgMs?: number;
+    faceDetectionMs?: number;
+    faceDetectionAvgMs?: number;
     physicsMs: number;
+    physicsAvgMs?: number;
     renderMs: number;
+    renderAvgMs?: number;
     trackingMs: number;
   };
 }
@@ -43,6 +67,7 @@ export interface EditorGhostItem {
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly handOverlay = new HandOverlayController();
+  private readonly secondaryHandOverlay = new HandOverlayController();
 
   constructor(canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d');
@@ -77,15 +102,24 @@ export class Renderer {
     // 2. Mirrored webcam (full-screen cover fit) when HandInput is active and ready
     if (webcamActive && overlay.handVideo) {
       this.drawMirroredWebcam(overlay.handVideo, w, h);
-      // Cool winter tint that preserves face visibility and clarity
-      ctx.fillStyle = CONFIG.hand.coolTintColor;
+      // Cool winter tint when winterArt flag is enabled; subtle neutral tint otherwise
+      ctx.fillStyle = state.features.winterArt
+        ? CONFIG.hand.coolTintColor
+        : `rgba(10, 15, 28, ${CONFIG.hand.webcamDarkenAlpha})`;
       ctx.fillRect(0, 0, w, h);
     }
 
     // 2b. Festive string lights across top & far/mid snowfall layers
-    this.drawStringLights(w, state.ticksElapsed, state.reducedMotion);
+    if (state.features.winterArt) {
+      this.drawStringLights(w, state.ticksElapsed, state.reducedMotion);
+    }
     if (state.snowEnabled) {
-      this.drawSnowfall(state.snowflakes, 0, 1);
+      this.drawSnowfall(state.snowflakes, 0, 1, overlay.snowQualityScale ?? 1);
+    }
+
+    // 3. Silhouette overlay for On Your Shoulders mode
+    if (state.mode === 'shoulders' && state.shoulders) {
+      this.drawSilhouetteOverlay(state.shoulders);
     }
 
     // World pass (with screen shake when reduced motion is off)
@@ -94,32 +128,43 @@ export class Renderer {
       ctx.translate(state.shakeOffsetX, state.shakeOffsetY);
     }
 
-    // 4. Projectile queue beside slingshot (for level mode)
-    if (state.mode === 'level') {
+    // 4. Projectile queue beside slingshot (for level, shoulders, or boss mode)
+    if (state.mode === 'level' || state.mode === 'shoulders' || state.mode === 'boss') {
       this.drawProjectileQueue(state);
       this.drawSlingshotBack(state);
     }
 
     // 5. Physics bodies
     for (const body of state.bodies) {
+      if (body.kind === 'boss_gloop' && state.boss) {
+        this.drawKingGloop(state.boss, state.ticksElapsed, state.reducedMotion);
+        continue;
+      }
       this.drawBody(
         body,
         state.ticksElapsed,
         state.reducedMotion,
         webcamActive,
         state.snowEnabled,
+        state.features.winterArt,
         state.groundSnowColumns,
       );
     }
 
-    // 6. Editor selection / ghost overlays (if editor mode active)
+    // 6. Editor selection / ghost overlays & Build & Stack snap/rotate guides
     if (overlay.editorDraftBodies) {
       this.drawEditorOverlays(overlay.editorDraftBodies);
     }
+    if (state.mode === 'build' && state.build) {
+      this.drawBuildOverlays(state, overlay);
+    }
 
-    // 7. Slingshot front fork, bands, active pouch projectile, and trajectory preview
-    if (state.mode === 'level') {
+    // 7. Slingshot front fork, bands, active pouch projectile, trajectory preview, and friend ghost projectiles
+    if (state.mode === 'level' || state.mode === 'shoulders' || state.mode === 'boss') {
       this.drawSlingshotFront(state);
+    }
+    if (state.ghost) {
+      this.drawGhostProjectiles(state.ghost);
     }
 
     // 8. Pooled particles, explosions, and score popups
@@ -154,19 +199,23 @@ export class Renderer {
 
     ctx.restore();
 
-    // 8b. Foreground snowfall layer
+    // 8b. Foreground snowfall layer & Two-hand active power effects (shield, wind streaks, freeze)
     if (state.snowEnabled) {
-      this.drawSnowfall(state.snowflakes, 2, 2);
+      this.drawSnowfall(state.snowflakes, 2, 2, overlay.snowQualityScale ?? 1);
     }
 
-    // 8c. Frosted hand overlay, shrinking/snapping pinch ring, sparkles, & debug-only raw skeleton
+    if (state.twoHand?.enabled) {
+      this.drawTwoHandEffects(state, state.twoHand);
+    }
+
+    // 8c. Frosted hand overlays (primary + optional secondary hand), pinch ring, sparkles, & debug-only raw skeleton
     const handActiveReady = overlay.inputKind === 'hand' && overlay.handMetrics?.status === 'ready';
     const handPinching = overlay.handMetrics?.pinching ?? overlay.inputFrame.pinching;
     const videoW = overlay.handVideo?.videoWidth || w;
     const videoH = overlay.handVideo?.videoHeight || h;
     this.handOverlay.update({
       dtSeconds: overlay.dtSeconds ?? 1 / 60,
-      handActive: handActiveReady,
+      handActive: handActiveReady && state.features.frostedHandOverlay,
       handDetected: Boolean(overlay.handMetrics?.handDetected),
       rawLandmarks: overlay.handLandmarks,
       pinching: handPinching,
@@ -178,7 +227,7 @@ export class Renderer {
       videoHeight: videoH,
       logicalWidth: w,
       logicalHeight: h,
-      reducedMotion: state.reducedMotion,
+      reducedMotion: state.reducedMotion || Boolean(overlay.disableSparkles),
     });
     this.handOverlay.render(ctx, {
       pinching: handPinching,
@@ -191,13 +240,58 @@ export class Renderer {
       videoHeight: videoH,
     });
 
-    // 9. Cursor reticle + hover-select / open-palm pause progress arcs
+    const secLandmarks = overlay.secondaryHandLandmarks ?? null;
+    const secPinching = Boolean(overlay.inputFrame.secondary?.pinching);
+    this.secondaryHandOverlay.update({
+      dtSeconds: overlay.dtSeconds ?? 1 / 60,
+      handActive: handActiveReady && state.features.frostedHandOverlay && Boolean(secLandmarks),
+      handDetected: Boolean(secLandmarks && secLandmarks.length >= 21),
+      rawLandmarks: secLandmarks,
+      pinching: secPinching,
+      dragging: Boolean(state.twoHand?.freeze.active),
+      pinchRatio: secPinching ? 0.15 : 0.85,
+      pinchOnThreshold: CONFIG.hand.pinchOnThreshold,
+      pinchOffThreshold: CONFIG.hand.pinchOffThreshold,
+      videoWidth: videoW,
+      videoHeight: videoH,
+      logicalWidth: w,
+      logicalHeight: h,
+      reducedMotion: state.reducedMotion || Boolean(overlay.disableSparkles),
+      suppressHint: true,
+    });
+    this.secondaryHandOverlay.render(ctx, {
+      pinching: secPinching,
+      dragging: Boolean(state.twoHand?.freeze.active),
+      logicalWidth: w,
+      logicalHeight: h,
+      showDebugSkeleton: overlay.showDebug,
+      rawLandmarks: secLandmarks,
+      videoWidth: videoW,
+      videoHeight: videoH,
+    });
+
+    // 8d. Countdown overlay for On Your Shoulders mode, Boss Fight HUD, & Two-hand Cooldown Rings
+    if (state.mode === 'shoulders' && state.shoulders?.phase === 'countdown') {
+      this.drawShouldersCountdown(state.shoulders);
+    }
+    if (state.mode === 'boss' && state.boss) {
+      this.drawBossSpeechBubble(state.boss);
+      this.drawBossHealthBar(state.boss);
+    }
+    if (state.twoHand?.enabled) {
+      this.drawTwoHandCooldownRings(state.twoHand);
+    }
+
+    // 9. Cursor reticles (primary aiming hand + optional secondary power hand)
     if (overlay.inputFrame.confidence > 0) {
       this.drawCursor(
         overlay.inputFrame,
         overlay.hoverProgress ?? 0,
         overlay.openPalmProgress ?? 0,
       );
+    }
+    if (overlay.inputFrame.secondary && overlay.inputFrame.secondary.confidence > 0) {
+      this.drawSecondaryCursor(overlay.inputFrame.secondary, state.twoHand);
     }
 
     // 10. Debug overlay (toggled with D key)
@@ -208,6 +302,307 @@ export class Renderer {
 
   getHandOverlaySnapshot(): HandOverlaySnapshot {
     return this.handOverlay.getSnapshot();
+  }
+
+  private drawSilhouetteOverlay(shoulders: ShouldersRenderState): void {
+    const { contour, anchors } = shoulders;
+    if (contour.length < 2) return;
+    const ctx = this.ctx;
+    const groundTopY = CONFIG.physics.groundCenterY - CONFIG.physics.groundHeight / 2;
+
+    ctx.save();
+    // Translucent frost-tinted silhouette fill inside tracked contour down to ground
+    ctx.beginPath();
+    ctx.moveTo(contour[0]!.x, groundTopY);
+    for (let i = 0; i < contour.length; i++) {
+      ctx.lineTo(contour[i]!.x, contour[i]!.y);
+    }
+    ctx.lineTo(contour[contour.length - 1]!.x, groundTopY);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.fill();
+
+    // Glowing outline along smoothed top contour
+    ctx.beginPath();
+    ctx.moveTo(contour[0]!.x, contour[0]!.y);
+    for (let i = 1; i < contour.length; i++) {
+      ctx.lineTo(contour[i]!.x, contour[i]!.y);
+    }
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Subtle anchor markers on crown and shoulders
+    for (const anchor of [anchors.head, anchors.leftShoulder, anchors.rightShoulder]) {
+      if (!anchor) continue;
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.9)';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawShouldersCountdown(shoulders: ShouldersRenderState): void {
+    const ctx = this.ctx;
+    const sec = Math.max(0, shoulders.countdownSeconds);
+    const num = Math.max(1, Math.ceil(sec));
+    const anchor = shoulders.anchors.head;
+    const cx = anchor ? anchor.x : CONFIG.display.logicalWidth * 0.48;
+    const cy = anchor ? Math.max(118, anchor.y - 72) : 200;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(cx - 135, cy - 34, 270, 68, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 24px ui-rounded, "SF Pro Rounded", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const label = shoulders.anchors.detected ? `Hold still... ${num}` : 'Step into frame...';
+    ctx.fillText(label, cx, cy + 1);
+    ctx.restore();
+  }
+
+  private drawKingGloop(boss: BossSnapshot, ticksElapsed: number, reducedMotion: boolean): void {
+    const ctx = this.ctx;
+    const r = boss.radius;
+    const defeatScaleY = boss.phase === 'defeated' ? Math.max(0.28, 1 - boss.defeatProgress * 0.72) : 1;
+    const defeatScaleX = boss.phase === 'defeated' ? 1 + boss.defeatProgress * 0.45 : 1;
+    const wobble = reducedMotion || boss.phase === 'defeated' ? 0 : Math.sin(ticksElapsed * 0.1) * 0.035;
+    const duckSquash = boss.pose === 'duck' ? 0.14 : 0;
+
+    ctx.save();
+    ctx.translate(boss.x, boss.y);
+    ctx.scale((1 + wobble + duckSquash) * defeatScaleX, Math.max(0.28, (1 - wobble - duckSquash) * defeatScaleY));
+
+    // Royal purple-indigo jelly body
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = CONFIG.effects.darkOutlineColor;
+    ctx.stroke();
+    const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.15, 0, 0, r);
+    grad.addColorStop(0, '#c084fc');
+    grad.addColorStop(0.65, '#7e22ce');
+    grad.addColorStop(1, '#4c1d95');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = boss.phase === 'snowballs' ? '#fda4af' : '#e9d5ff';
+    ctx.stroke();
+
+    // Glossy specular highlight
+    ctx.beginPath();
+    ctx.arc(-r * 0.34, -r * 0.36, r * 0.22, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.fill();
+
+    // Face-following royal eyes
+    const eyeRadius = r * 0.21;
+    const pupilRadius = r * 0.095;
+    const pupilShiftX = boss.eyeLookX * (eyeRadius * 0.45);
+    const pupilShiftY = boss.eyeLookY * (eyeRadius * 0.45);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-r * 0.29, -r * 0.1, eyeRadius, 0, Math.PI * 2);
+    ctx.arc(r * 0.29, -r * 0.1, eyeRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(-r * 0.29 + pupilShiftX, -r * 0.1 + pupilShiftY, pupilRadius, 0, Math.PI * 2);
+    ctx.arc(r * 0.29 + pupilShiftX, -r * 0.1 + pupilShiftY, pupilRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expressive royal eyebrows
+    ctx.strokeStyle = '#3b0764';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (boss.phase === 'defeated' || boss.pose === 'stunned') {
+      ctx.moveTo(-r * 0.48, -r * 0.34);
+      ctx.lineTo(-r * 0.14, -r * 0.42);
+      ctx.moveTo(r * 0.48, -r * 0.34);
+      ctx.lineTo(r * 0.14, -r * 0.42);
+    } else {
+      ctx.moveTo(-r * 0.48, -r * 0.38);
+      ctx.lineTo(-r * 0.14, -r * 0.26);
+      ctx.moveTo(r * 0.48, -r * 0.38);
+      ctx.lineTo(r * 0.14, -r * 0.26);
+    }
+    ctx.stroke();
+
+    // Mouth expression
+    ctx.beginPath();
+    if (boss.phase === 'defeated') {
+      ctx.arc(0, r * 0.28, r * 0.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#1e1b4b';
+      ctx.fill();
+    } else {
+      ctx.arc(0, r * 0.18, r * 0.28, 0.12 * Math.PI, 0.88 * Math.PI);
+      ctx.strokeStyle = '#f3e8ff';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    // Royal winter crown
+    ctx.save();
+    ctx.translate(0, -r * 0.92 - boss.defeatProgress * 46);
+    ctx.rotate(boss.crownTiltRad);
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.56, 8);
+    ctx.lineTo(-r * 0.62, -26);
+    ctx.lineTo(-r * 0.24, -8);
+    ctx.lineTo(0, -34);
+    ctx.lineTo(r * 0.24, -8);
+    ctx.lineTo(r * 0.62, -26);
+    ctx.lineTo(r * 0.56, 8);
+    ctx.closePath();
+    ctx.fillStyle = '#fbbf24';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#92400e';
+    ctx.stroke();
+    // Fluffy white ermine trim + ice gems
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.roundRect(-r * 0.6, 2, r * 1.2, 12, 6);
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    for (const gx of [-r * 0.62, 0, r * 0.62]) {
+      const gy = gx === 0 ? -34 : -26;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Phase 2 crystalline Ice Shield
+    if (boss.phase === 'shielded' && boss.shieldHp > 0) {
+      const shieldAlpha = 0.25 + 0.35 * (boss.shieldHp / Math.max(1, boss.maxShieldHp));
+      const sr = r + 18;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI * 2) / 8 + ticksElapsed * 0.015;
+        const px = Math.cos(a) * sr;
+        const py = Math.sin(a) * sr;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = `rgba(125, 211, 252, ${shieldAlpha})`;
+      ctx.fill();
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawBossSpeechBubble(boss: BossSnapshot): void {
+    if (!boss.speechBubble) return;
+    const ctx = this.ctx;
+    const alpha = Math.max(0, Math.min(1, 1 - Math.max(0, boss.speechAge - 1.7) * 2));
+    const bx = Math.max(165, Math.min(CONFIG.display.logicalWidth - 165, boss.x + 28));
+    const by = Math.max(152, boss.y - boss.radius - 76);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '700 16px ui-rounded, "SF Pro Rounded", system-ui, sans-serif';
+    const textW = Math.max(140, Math.ceil(ctx.measureText(boss.speechBubble).width) + 34);
+    const boxH = 42;
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(bx - textW / 2, by - boxH / 2, textW, boxH, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    // Pointer tail
+    ctx.beginPath();
+    ctx.moveTo(bx - 10, by + boxH / 2 - 2);
+    ctx.lineTo(boss.x + 10, boss.y - boss.radius - 26);
+    ctx.lineTo(bx + 10, by + boxH / 2 - 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(boss.speechBubble, bx, by + 1);
+    ctx.restore();
+  }
+
+  private drawBossHealthBar(boss: BossSnapshot): void {
+    const ctx = this.ctx;
+    const cx = CONFIG.display.logicalWidth / 2;
+    const topY = 84;
+    const barW = 420;
+    const barH = 18;
+    const hpRatio = Math.max(0, boss.hp / Math.max(1, boss.maxHp));
+    const phaseLabel =
+      boss.phase === 'exposed'
+        ? 'PHASE 1: EXPOSED'
+        : boss.phase === 'shielded'
+          ? 'PHASE 2: ICE SHIELD'
+          : boss.phase === 'snowballs'
+            ? 'PHASE 3: SNOWBALLS (BLOCK WITH HAND!)'
+            : 'DEFEATED!';
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(cx - barW / 2 - 18, topY - 26, barW + 36, 62, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 13px ui-rounded, "SF Pro Rounded", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('KING GLOOP', cx - barW / 2, topY - 11);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = boss.phase === 'shielded' ? '#7dd3fc' : boss.phase === 'snowballs' ? '#fda4af' : '#fde047';
+    ctx.fillText(phaseLabel, cx + barW / 2, topY - 11);
+
+    // HP background + fill
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(cx - barW / 2, topY + 2, barW, barH, 9);
+    ctx.fill();
+
+    if (hpRatio > 0) {
+      ctx.fillStyle = boss.phase === 'snowballs' ? '#ef4444' : '#a855f7';
+      ctx.beginPath();
+      ctx.roundRect(cx - barW / 2, topY + 2, Math.max(12, barW * hpRatio), barH, 9);
+      ctx.fill();
+    }
+
+    // Ice Shield sub-bar
+    if (boss.phase === 'shielded' && boss.shieldHp > 0) {
+      const shRatio = Math.max(0, boss.shieldHp / Math.max(1, boss.maxShieldHp));
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.roundRect(cx - barW / 2, topY + barH + 5, barW * shRatio, 6, 3);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawMirroredWebcam(video: HTMLVideoElement, w: number, h: number): void {
@@ -274,8 +669,19 @@ export class Renderer {
     ctx.strokeStyle = '#bae6fd';
     ctx.stroke();
 
-    // Back candy-cane fork prong
-    this.drawCandyCaneProng(anchorX, moundTopY + 8, anchorX, anchorY + 38, anchorX + 18, anchorY - 10, '#dc2626');
+    // Back fork prong (candy-cane in winterArt mode, wood otherwise)
+    if (state.features.winterArt) {
+      this.drawCandyCaneProng(anchorX, moundTopY + 8, anchorX, anchorY + 38, anchorX + 18, anchorY - 10, '#dc2626');
+    } else {
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 14;
+      ctx.strokeStyle = '#78350f';
+      ctx.beginPath();
+      ctx.moveTo(anchorX, moundTopY + 6);
+      ctx.lineTo(anchorX, anchorY + 38);
+      ctx.lineTo(anchorX + 18, anchorY - 10);
+      ctx.stroke();
+    }
 
     // Back elastic band
     ctx.lineWidth = 6;
@@ -327,7 +733,16 @@ export class Renderer {
     ctx.fillStyle = '#451a03';
     ctx.fill();
 
-    this.drawCandyCaneProng(anchorX, anchorY + 38, anchorX, anchorY + 38, anchorX - 18, anchorY - 8, '#ef4444');
+    if (state.features.winterArt) {
+      this.drawCandyCaneProng(anchorX, anchorY + 38, anchorX, anchorY + 38, anchorX - 18, anchorY - 8, '#ef4444');
+    } else {
+      ctx.lineWidth = 14;
+      ctx.strokeStyle = '#92400e';
+      ctx.beginPath();
+      ctx.moveTo(anchorX, anchorY + 38);
+      ctx.lineTo(anchorX - 18, anchorY - 8);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -414,16 +829,24 @@ export class Renderer {
     }
   }
 
-  private drawSnowfall(snowflakes: readonly SnowflakeSlot[], minLayer: 0 | 1 | 2, maxLayer: 0 | 1 | 2): void {
+  private drawSnowfall(
+    snowflakes: readonly SnowflakeSlot[],
+    minLayer: 0 | 1 | 2,
+    maxLayer: 0 | 1 | 2,
+    qualityScale = 1,
+  ): void {
     const ctx = this.ctx;
+    const count = Math.max(0, Math.floor(snowflakes.length * Math.max(0.15, Math.min(1, qualityScale))));
     ctx.save();
-    for (let i = 0; i < snowflakes.length; i++) {
-      const f = snowflakes[i]!;
-      if (f.layer < minLayer || f.layer > maxLayer) continue;
-      ctx.globalAlpha = f.alpha;
-      ctx.fillStyle = f.layer === 0 ? '#bae6fd' : '#f8fafc';
+    for (let layer = minLayer; layer <= maxLayer; layer++) {
+      ctx.globalAlpha = layer === 0 ? 0.42 : layer === 1 ? 0.65 : 0.88;
+      ctx.fillStyle = layer === 0 ? '#bae6fd' : '#f8fafc';
       ctx.beginPath();
-      ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+      for (let i = layer; i < count; i += 3) {
+        const f = snowflakes[i]!;
+        ctx.moveTo(f.x + f.radius, f.y);
+        ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+      }
       ctx.fill();
     }
     ctx.restore();
@@ -499,6 +922,7 @@ export class Renderer {
     reducedMotion: boolean,
     webcamActive: boolean,
     snowEnabled: boolean,
+    winterArt: boolean,
     groundSnowColumns: Float32Array,
   ): void {
     const ctx = this.ctx;
@@ -567,7 +991,7 @@ export class Renderer {
       ctx.lineWidth = 5;
       ctx.strokeRect(-w / 2, -h / 2, w, h);
 
-      if (body.material === 'glass') {
+      if (body.material === 'glass' && winterArt) {
         // Crystalline winter ice block
         const iceGrad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
         iceGrad.addColorStop(0, 'rgba(224, 242, 254, 0.85)');
@@ -617,7 +1041,6 @@ export class Renderer {
     }
 
     if (body.kind === 'tnt') {
-      // Holiday gift-box crate for TNT
       const s = body.width ?? CONFIG.tnt.size;
       ctx.save();
       ctx.translate(body.x, body.y);
@@ -626,32 +1049,37 @@ export class Renderer {
       ctx.lineWidth = 5.5;
       ctx.strokeRect(-s / 2, -s / 2, s, s);
 
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(-s / 2, -s / 2, s, s);
+      if (winterArt) {
+        // Holiday gift-box crate for TNT
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(-s / 2, -s / 2, s, s);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-5, -s / 2, 10, s);
+        ctx.fillRect(-s / 2, -5, s, 10);
+        ctx.strokeStyle = '#fecaca';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(-s / 2, -s / 2, s, s);
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(-6, -s / 2 - 4, 6, 4, -0.4, 0, Math.PI * 2);
+        ctx.ellipse(6, -s / 2 - 4, 6, 4, 0.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(-16, -9, 32, 18);
+        ctx.strokeStyle = '#991b1b';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-16, -9, 32, 18);
+      } else {
+        ctx.fillStyle = CONFIG.tnt.fill;
+        ctx.strokeStyle = CONFIG.tnt.stroke;
+        ctx.lineWidth = 3;
+        ctx.fillRect(-s / 2, -s / 2, s, s);
+        ctx.strokeRect(-s / 2, -s / 2, s, s);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(-s / 2 + 2, -9, s - 4, 18);
+      }
 
-      // Golden cross ribbon
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(-5, -s / 2, 10, s);
-      ctx.fillRect(-s / 2, -5, s, 10);
-
-      ctx.strokeStyle = '#fecaca';
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(-s / 2, -s / 2, s, s);
-
-      // Ribbon bow on top
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.ellipse(-6, -s / 2 - 4, 6, 4, -0.4, 0, Math.PI * 2);
-      ctx.ellipse(6, -s / 2 - 4, 6, 4, 0.4, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Crisp gift tag in center
-      ctx.fillStyle = '#fef9c3';
-      ctx.fillRect(-16, -9, 32, 18);
-      ctx.strokeStyle = '#991b1b';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(-16, -9, 32, 18);
       ctx.fillStyle = '#7f1d1d';
       ctx.font = 'bold 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
@@ -688,39 +1116,41 @@ export class Renderer {
       ctx.strokeStyle = CONFIG.gloop.stroke;
       ctx.stroke();
 
-      // Cozy striped winter scarf wrapped at base
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.roundRect(-r * 0.92, r * 0.34, r * 1.84, r * 0.38, r * 0.16);
-      ctx.fill();
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(-r * 0.5, r * 0.36, r * 0.24, r * 0.34);
-      ctx.fillRect(r * 0.24, r * 0.36, r * 0.24, r * 0.34);
-      // Scarf tail
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath();
-      ctx.roundRect(r * 0.42, r * 0.58, r * 0.32, r * 0.52, 4);
-      ctx.fill();
+      if (winterArt) {
+        // Cozy striped winter scarf wrapped at base
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.92, r * 0.34, r * 1.84, r * 0.38, r * 0.16);
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(-r * 0.5, r * 0.36, r * 0.24, r * 0.34);
+        ctx.fillRect(r * 0.24, r * 0.36, r * 0.24, r * 0.34);
+        // Scarf tail
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.roundRect(r * 0.42, r * 0.58, r * 0.32, r * 0.52, 4);
+        ctx.fill();
 
-      // Knit winter beanie + fluffy pom-pom perched on top
-      ctx.beginPath();
-      ctx.arc(0, -r * 0.48, r * 0.72, Math.PI, 0);
-      ctx.closePath();
-      ctx.fillStyle = '#0ea5e9';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#bae6fd';
-      ctx.stroke();
-      // White beanie cuff
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.roundRect(-r * 0.78, -r * 0.62, r * 1.56, r * 0.26, r * 0.1);
-      ctx.fill();
-      // Fluffy pom-pom
-      ctx.beginPath();
-      ctx.arc(0, -r * 1.24, r * 0.24, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
+        // Knit winter beanie + fluffy pom-pom perched on top
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.48, r * 0.72, Math.PI, 0);
+        ctx.closePath();
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#bae6fd';
+        ctx.stroke();
+        // White beanie cuff
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.78, -r * 0.62, r * 1.56, r * 0.26, r * 0.1);
+        ctx.fill();
+        // Fluffy pom-pom
+        ctx.beginPath();
+        ctx.arc(0, -r * 1.24, r * 0.24, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+      }
 
       // Glossy highlight
       ctx.beginPath();
@@ -746,6 +1176,25 @@ export class Renderer {
       ctx.arc(0, r * 0.14, r * 0.24, 0.15 * Math.PI, 0.85 * Math.PI);
       ctx.strokeStyle = '#f3e8ff';
       ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (body.kind === 'snowball') {
+      const r = body.radius ?? CONFIG.boss.snowballRadius;
+      ctx.save();
+      ctx.translate(body.x, body.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 3, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.35)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#38bdf8';
       ctx.stroke();
       ctx.restore();
       return;
@@ -907,10 +1356,295 @@ export class Renderer {
     ctx.restore();
   }
 
+  private drawSecondaryCursor(
+    sec: NonNullable<InputFrame['secondary']>,
+    twoHand?: TwoHandRenderState,
+  ): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sec.x, sec.y, sec.pinching ? 11 : sec.openPalm ? 20 : 15, 0, Math.PI * 2);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = sec.pinching ? '#c084fc' : sec.openPalm ? '#38bdf8' : '#34d399';
+    ctx.stroke();
+
+    if (twoHand?.freeze.holdProgress && twoHand.freeze.holdProgress > 0.05 && !twoHand.freeze.active) {
+      ctx.beginPath();
+      ctx.arc(
+        sec.x,
+        sec.y,
+        24,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * twoHand.freeze.holdProgress,
+      );
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#c084fc';
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawTwoHandEffects(state: GameRenderState, two: TwoHandRenderState): void {
+    const ctx = this.ctx;
+    const w = CONFIG.display.logicalWidth;
+    const h = CONFIG.display.logicalHeight;
+
+    // 1. Time Freeze frost vignette + highlighted nudged block
+    if (two.freeze.active) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(192, 132, 252, 0.08)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.42)';
+      ctx.strokeRect(5, 5, w - 10, h - 10);
+
+      if (two.freeze.nudgedBodyId) {
+        const body = state.bodies.find((b) => b.id === two.freeze.nudgedBodyId);
+        if (body) {
+          const bw = (body.width ?? body.radius ?? 40) + 18;
+          const bh = (body.height ?? body.radius ?? 40) + 18;
+          ctx.translate(body.x, body.y);
+          ctx.rotate(body.angle);
+          ctx.strokeStyle = '#e879f9';
+          ctx.lineWidth = 3.5;
+          ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2. Wind Gust streaks across the flight zone
+    if (two.wind.active && two.wind.dir !== 0 && !state.reducedMotion) {
+      ctx.save();
+      const phase = ((performance.now() * 0.0018 * two.wind.dir) % 1 + 1) % 1;
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.42)';
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 10; i++) {
+        const y = 140 + ((i * 53) % 440);
+        const startX = ((phase + i * 0.13) % 1) * (w + 220) - 110;
+        const len = 85 + (i % 3) * 35;
+        ctx.lineWidth = 2.5 + (i % 2);
+        ctx.beginPath();
+        ctx.moveTo(startX, y);
+        ctx.lineTo(startX + len * two.wind.dir, y - 6);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3. Frost Shield Dome around secondary palm
+    if (two.shield.active) {
+      const { x, y, radius } = two.shield;
+      ctx.save();
+      const grad = ctx.createRadialGradient(x, y, radius * 0.18, x, y, radius);
+      grad.addColorStop(0, 'rgba(186, 230, 253, 0.12)');
+      grad.addColorStop(0.75, 'rgba(56, 189, 248, 0.28)');
+      grad.addColorStop(1, 'rgba(14, 165, 233, 0.55)');
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.stroke();
+
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 + state.ticksElapsed * 0.015;
+        const px = x + Math.cos(a) * (radius * 0.86);
+        const py = y + Math.sin(a) * (radius * 0.86);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawTwoHandCooldownRings(two: TwoHandRenderState): void {
+    const items: Array<{
+      label: string;
+      hint: string;
+      color: string;
+      state: PowerCooldownState;
+    }> = [
+      { label: 'Shield', hint: 'Palm', color: '#38bdf8', state: two.shield },
+      { label: 'Wind', hint: 'Swipe', color: '#34d399', state: two.wind },
+      { label: 'Freeze', hint: 'Pinch', color: '#c084fc', state: two.freeze },
+    ];
+
+    const centerX = CONFIG.display.logicalWidth / 2;
+    const baseY = 724;
+    const spacing = 94;
+    const ringRadius = 24;
+    const ctx = this.ctx;
+
+    ctx.save();
+    // Subtle dark frosted pill backing so rings stand out clearly on white snow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(centerX - 150, baseY - 38, 300, 82, 18);
+    ctx.fill();
+    ctx.stroke();
+
+    items.forEach((item, idx) => {
+      const cx = centerX + (idx - 1) * spacing;
+      const cy = baseY - 6;
+      const p = item.state;
+
+      // Track ring
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.stroke();
+
+      // Active / Cooldown progress arc
+      const progress = p.ringProgress;
+      ctx.beginPath();
+      ctx.arc(
+        cx,
+        cy,
+        ringRadius,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, progress),
+      );
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = p.active ? '#fef08a' : p.cooldownRemaining > 0 ? '#94a3b8' : item.color;
+      ctx.stroke();
+
+      // Inner glyph / timer text
+      ctx.fillStyle = p.active ? '#fef08a' : p.cooldownRemaining > 0 ? '#cbd5e1' : '#f8fafc';
+      ctx.font = 'bold 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const innerText = p.active
+        ? `${p.activeRemaining.toFixed(1)}s`
+        : p.cooldownRemaining > 0
+          ? `${Math.ceil(p.cooldownRemaining)}s`
+          : item.hint;
+      ctx.fillText(innerText, cx, cy);
+
+      // Label below ring
+      ctx.fillStyle = item.color;
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(item.label, cx, cy + ringRadius + 16);
+    });
+    ctx.restore();
+  }
+
+  private drawGhostProjectiles(ghost: GhostRenderState): void {
+    const ctx = this.ctx;
+
+    if (ghost.trailPoints.length > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.34)';
+      for (const pt of ghost.trailPoints) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (ghost.activeProjectiles.length === 0) {
+      return;
+    }
+
+    ctx.save();
+    ghost.activeProjectiles.forEach((g, idx) => {
+      ctx.save();
+      ctx.globalAlpha = 0.48;
+      ctx.translate(g.x, g.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, g.radius + 6, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.fill();
+      this.drawProjectileIcon(ctx, g.kind, 0, 0, g.radius, g.angle);
+      if (idx === 0) {
+        ctx.globalAlpha = 0.85;
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#bae6fd';
+        ctx.fillText('GHOST', 0, -g.radius - 10);
+      }
+      ctx.restore();
+    });
+    ctx.restore();
+  }
+
+  private drawBuildOverlays(state: GameRenderState, overlay: RenderOverlayInfo): void {
+    const build = state.build;
+    if (!build) return;
+    const ctx = this.ctx;
+    const groundTopY = CONFIG.physics.groundCenterY - CONFIG.physics.groundHeight / 2;
+
+    ctx.save();
+    // Build Zone dashed guide
+    ctx.setLineDash([10, 8]);
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(
+      CONFIG.build.zoneMinX,
+      80,
+      CONFIG.build.zoneMaxX - CONFIG.build.zoneMinX,
+      groundTopY - 80,
+    );
+    ctx.setLineDash([]);
+
+    // Snap-to-surface highlight line
+    if (build.heldBodyId && build.snapped && build.snapY !== null) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(CONFIG.build.zoneMinX, build.snapY);
+      ctx.lineTo(CONFIG.build.zoneMaxX, build.snapY);
+      ctx.stroke();
+    }
+
+    // Highlight held block & two-hand rotate line
+    if (build.heldBodyId) {
+      const held = state.bodies.find((b) => b.id === build.heldBodyId);
+      if (held) {
+        const bw = (held.width ?? (held.radius ?? 24) * 2) + 12;
+        const bh = (held.height ?? (held.radius ?? 24) * 2) + 12;
+        ctx.save();
+        ctx.translate(held.x, held.y);
+        ctx.rotate(held.angle);
+        ctx.strokeStyle = build.twoHandRotating ? '#facc15' : '#4ade80';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+        ctx.restore();
+      }
+      if (
+        build.twoHandRotating &&
+        overlay.inputFrame.confidence > 0 &&
+        overlay.inputFrame.secondary &&
+        overlay.inputFrame.secondary.confidence > 0
+      ) {
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.8)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(overlay.inputFrame.x, overlay.inputFrame.y);
+        ctx.lineTo(overlay.inputFrame.secondary.x, overlay.inputFrame.secondary.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
+  }
+
   private drawDebugOverlay(state: GameRenderState, overlay: RenderOverlayInfo): void {
     const ctx = this.ctx;
     const lines = [
-      `FPS: ${overlay.fps}`,
+      `FPS: ${overlay.fps} | Quality: ${overlay.qualityTier ?? 'high'}`,
       `Physics ticks: ${state.ticksElapsed} (1/60s fixed)`,
       `Input: ${overlay.inputKind} (${Math.round(overlay.inputFrame.x)}, ${Math.round(overlay.inputFrame.y)}) pinch=${overlay.inputFrame.pinching}`,
     ];
@@ -919,9 +1653,23 @@ export class Renderer {
       const ft = overlay.frameTimes;
       const workAvg = ft.workAvgMs ?? ft.avgMs;
       const workP95 = ft.workP95Ms ?? ft.p95Ms;
+      const handAvg = ft.handDetectionAvgMs ?? ft.handDetectionMs ?? ft.trackingMs;
+      const handLast = ft.handDetectionMs ?? ft.trackingMs;
+      const segAvg = ft.segmentationAvgMs ?? ft.segmentationMs ?? 0;
+      const segLast = ft.segmentationMs ?? 0;
+      const segHz = overlay.segmentationMetrics?.rateHz ?? 0;
+      const faceAvg = ft.faceDetectionAvgMs ?? ft.faceDetectionMs ?? 0;
+      const faceLast = ft.faceDetectionMs ?? 0;
+      const faceHz = overlay.faceMetrics?.rateHz ?? 0;
+      const physAvg = ft.physicsAvgMs ?? ft.physicsMs;
+      const rendAvg = ft.renderAvgMs ?? ft.renderMs;
       lines.push(
-        `Work time: ${workAvg.toFixed(2)} ms avg / ${workP95.toFixed(2)} ms p95`,
-        `Stage (ms): phys ${ft.physicsMs.toFixed(2)} | draw ${ft.renderMs.toFixed(2)} | track ${ft.trackingMs.toFixed(2)}`,
+        `Frame time: ${workAvg.toFixed(2)} ms avg / ${workP95.toFixed(2)} ms p95 (rAF ${ft.avgMs.toFixed(1)} ms)`,
+        `  Hand detection: ${handAvg.toFixed(2)} ms avg (${handLast.toFixed(2)} ms)`,
+        `  Segmentation:   ${segAvg.toFixed(2)} ms avg (${segLast.toFixed(2)} ms @ ${segHz} Hz)`,
+        `  Face detection: ${faceAvg.toFixed(2)} ms avg (${faceLast.toFixed(2)} ms @ ${faceHz} Hz)`,
+        `  Physics:        ${physAvg.toFixed(2)} ms avg (${ft.physicsMs.toFixed(2)} ms)`,
+        `  Rendering:      ${rendAvg.toFixed(2)} ms avg (${ft.renderMs.toFixed(2)} ms)`,
       );
     }
 
@@ -929,7 +1677,7 @@ export class Renderer {
       const hm = overlay.handMetrics;
       const ratioStr = Number.isFinite(hm.pinchRatio) ? hm.pinchRatio.toFixed(3) : 'n/a';
       lines.push(
-        `Hand status: ${hm.status} | mode: ${hm.runningMode}`,
+        `Hand status: ${hm.status} | mode: ${hm.runningMode} | twoHands=${hm.twoHandsDetected}`,
         `Detection: ${hm.detectionRateHz} Hz | Latency: ${hm.latencyMs.toFixed(1)} ms (infer ${hm.inferenceMs.toFixed(1)} ms)`,
         `Pinch ratio: ${ratioStr} (on<=${hm.pinchOnThreshold.toFixed(2)}, off>=${hm.pinchOffThreshold.toFixed(2)})`,
       );

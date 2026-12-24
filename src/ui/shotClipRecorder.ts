@@ -15,24 +15,25 @@ export interface SaveClipResult {
   message: string;
 }
 
+export interface LocalCanvasRecorderSession {
+  stream: MediaStream;
+  recorder: MediaRecorder;
+  stopAndDownload(filename: string): Promise<void>;
+}
+
 /**
- * Replays the last shot onto a canvas and records it with MediaRecorder ONLY when
- * explicitly requested by the user. The resulting file stays strictly on the device.
+ * Shared local-only MediaRecorder helper used by both "Save Last Shot" and "Save Highlight".
  */
-export async function saveLastShotClip(shot: LastShotReplay): Promise<SaveClipResult> {
-  if (
-    typeof document === 'undefined' ||
-    typeof MediaRecorder === 'undefined'
-  ) {
+export function startLocalCanvasRecording(
+  canvas: HTMLCanvasElement,
+  fps = 30,
+): { ok: true; session: LocalCanvasRecorderSession } | { ok: false; message: string } {
+  if (typeof document === 'undefined' || typeof MediaRecorder === 'undefined') {
     return {
       ok: false,
       message: 'MediaRecorder is not supported in this browser.',
     };
   }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = CONFIG.display.logicalWidth;
-  canvas.height = CONFIG.display.logicalHeight;
 
   const captureCanvas = canvas as HTMLCanvasElement & {
     captureStream?: (fps?: number) => MediaStream;
@@ -44,7 +45,7 @@ export async function saveLastShotClip(shot: LastShotReplay): Promise<SaveClipRe
     };
   }
 
-  const stream = captureCanvas.captureStream(30);
+  const stream = captureCanvas.captureStream(fps);
   const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
     ? 'video/webm;codecs=vp9'
     : MediaRecorder.isTypeSupported('video/webm')
@@ -62,11 +63,6 @@ export async function saveLastShotClip(shot: LastShotReplay): Promise<SaveClipRe
     }
   };
 
-  const sim = new GameSimulation();
-  sim.loadLevel(shot.snapshotLevel);
-  const replay = new ReplayInput(shot.frames);
-  const renderer = new Renderer(canvas);
-
   const stopPromise = new Promise<Blob>((resolve) => {
     recorder.onstop = () => {
       resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
@@ -74,6 +70,53 @@ export async function saveLastShotClip(shot: LastShotReplay): Promise<SaveClipRe
   });
 
   recorder.start(100);
+
+  return {
+    ok: true,
+    session: {
+      stream,
+      recorder,
+      async stopAndDownload(filename: string) {
+        recorder.stop();
+        const blob = await stopPromise;
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      },
+    },
+  };
+}
+
+/**
+ * Replays the last shot onto a canvas and records it with MediaRecorder ONLY when
+ * explicitly requested by the user. The resulting file stays strictly on the device.
+ */
+export async function saveLastShotClip(shot: LastShotReplay): Promise<SaveClipResult> {
+  if (typeof document === 'undefined') {
+    return { ok: false, message: 'Document is unavailable.' };
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = CONFIG.display.logicalWidth;
+  canvas.height = CONFIG.display.logicalHeight;
+
+  const rec = startLocalCanvasRecording(canvas, 30);
+  if (!rec.ok) {
+    return rec;
+  }
+
+  const sim = new GameSimulation();
+  sim.loadLevel(shot.snapshotLevel);
+  const replay = new ReplayInput(shot.frames);
+  const renderer = new Renderer(canvas);
 
   const maxReplayMs = Math.max(
     1800,
@@ -117,20 +160,7 @@ export async function saveLastShotClip(shot: LastShotReplay): Promise<SaveClipRe
     window.requestAnimationFrame(stepFrame);
   });
 
-  recorder.stop();
-  const blob = await stopPromise;
-  for (const track of stream.getTracks()) {
-    track.stop();
-  }
-
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `pinch-siege-shot-${Date.now()}.webm`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  await rec.session.stopAndDownload(`pinch-siege-shot-${Date.now()}.webm`);
 
   return {
     ok: true,

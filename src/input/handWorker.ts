@@ -32,7 +32,7 @@ export type HandWorkerOutMessage =
     }
   | {
       type: 'result';
-      landmarks: NormalizedLandmark[] | null;
+      hands: NormalizedLandmark[][];
       timestampMs: number;
       inferenceMs: number;
     }
@@ -125,13 +125,13 @@ workerScope.onmessage = async (event: MessageEvent<HandWorkerInMessage>) => {
       lastVideoTimestampMs = safeTimestamp;
 
       const result = handLandmarker.detectForVideo(msg.bitmap, safeTimestamp);
-      const landmarks = result.landmarks?.[0]
-        ? result.landmarks[0].map((lm) => ({ x: lm.x, y: lm.y, z: lm.z }))
-        : null;
+      const hands: NormalizedLandmark[][] = (result.landmarks ?? []).map((hand) =>
+        hand.map((lm) => ({ x: lm.x, y: lm.y, z: lm.z })),
+      );
 
       workerScope.postMessage({
         type: 'result',
-        landmarks,
+        hands,
         timestampMs: msg.timestampMs,
         inferenceMs: performance.now() - startMs,
       });
