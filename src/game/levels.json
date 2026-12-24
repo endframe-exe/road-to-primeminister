@@ -1,0 +1,1203 @@
+[
+  {
+    "id": "level-01",
+    "name": "First Pinch",
+    "description": "Pull back the slingshot and knock over the timber frame.",
+    "projectiles": [
+      "plain",
+      "plain",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1060,
+        "y": 588,
+        "width": 24,
+        "height": 120,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1180,
+        "y": 588,
+        "width": 24,
+        "height": 120,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1120,
+        "y": 517,
+        "width": 160,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1120,
+        "y": 624,
+        "radius": 24
+      }
+    ],
+    "tnts": [],
+    "starThresholds": [
+      800,
+      1898,
+      2829
+    ]
+  },
+  {
+    "id": "level-02",
+    "name": "Glass House",
+    "description": "Glass panes shatter easily. Smash through to reach both Gloops.",
+    "projectiles": [
+      "plain",
+      "plain",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1040,
+        "y": 593,
+        "width": 20,
+        "height": 110,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1160,
+        "y": 593,
+        "width": 20,
+        "height": 110,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1280,
+        "y": 593,
+        "width": 20,
+        "height": 110,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1100,
+        "y": 528,
+        "width": 140,
+        "height": 20,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1220,
+        "y": 528,
+        "width": 140,
+        "height": 20,
+        "material": "glass",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1100,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1220,
+        "y": 624,
+        "radius": 24
+      }
+    ],
+    "tnts": [],
+    "starThresholds": [
+      1600,
+      2510,
+      3742
+    ]
+  },
+  {
+    "id": "level-03",
+    "name": "Timber Bridge",
+    "description": "Take out the bridge legs to drop the upper Gloop.",
+    "projectiles": [
+      "plain",
+      "plain",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1010,
+        "y": 583,
+        "width": 26,
+        "height": 130,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1150,
+        "y": 583,
+        "width": 26,
+        "height": 130,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1290,
+        "y": 583,
+        "width": 26,
+        "height": 130,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1080,
+        "y": 507,
+        "width": 166,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1220,
+        "y": 507,
+        "width": 166,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1100,
+        "y": 456,
+        "width": 20,
+        "height": 80,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1200,
+        "y": 456,
+        "width": 20,
+        "height": 80,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1150,
+        "y": 406,
+        "width": 130,
+        "height": 20,
+        "material": "wood",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1080,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1150,
+        "y": 472,
+        "radius": 24
+      }
+    ],
+    "tnts": [],
+    "starThresholds": [
+      1600,
+      2819,
+      4203
+    ]
+  },
+  {
+    "id": "level-04",
+    "name": "Stone Gate",
+    "description": "Stone blocks are tough. Strike the wooden pillars underneath.",
+    "projectiles": [
+      "plain",
+      "plain",
+      "plain",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1050,
+        "y": 588,
+        "width": 26,
+        "height": 120,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1210,
+        "y": 588,
+        "width": 26,
+        "height": 120,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1130,
+        "y": 514,
+        "width": 200,
+        "height": 28,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1070,
+        "y": 455,
+        "width": 28,
+        "height": 90,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1190,
+        "y": 455,
+        "width": 28,
+        "height": 90,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1130,
+        "y": 398,
+        "width": 160,
+        "height": 24,
+        "material": "wood",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1130,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1130,
+        "y": 476,
+        "radius": 24
+      }
+    ],
+    "tnts": [],
+    "starThresholds": [
+      1600,
+      3431,
+      5115
+    ]
+  },
+  {
+    "id": "level-05",
+    "name": "Chain Spark",
+    "description": "Hit a TNT crate to trigger a blast across the bunker.",
+    "projectiles": [
+      "plain",
+      "plain",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1010,
+        "y": 593,
+        "width": 24,
+        "height": 110,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1145,
+        "y": 593,
+        "width": 26,
+        "height": 110,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1280,
+        "y": 593,
+        "width": 26,
+        "height": 110,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1072,
+        "y": 527,
+        "width": 136,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1218,
+        "y": 527,
+        "width": 136,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1075,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1215,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1095,
+        "y": 492,
+        "radius": 24
+      }
+    ],
+    "tnts": [
+      {
+        "x": 1035,
+        "y": 493,
+        "size": 46
+      },
+      {
+        "x": 1220,
+        "y": 493,
+        "size": 46
+      }
+    ],
+    "starThresholds": [
+      2400,
+      3616,
+      5392
+    ]
+  },
+  {
+    "id": "level-06",
+    "name": "Three Way",
+    "description": "Pinch in flight with the blue Splitter to shower all three glass pods.",
+    "projectiles": [
+      "splitter",
+      "splitter",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1020,
+        "y": 598,
+        "width": 20,
+        "height": 100,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1110,
+        "y": 598,
+        "width": 20,
+        "height": 100,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1065,
+        "y": 539,
+        "width": 115,
+        "height": 18,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1160,
+        "y": 453,
+        "width": 20,
+        "height": 90,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1250,
+        "y": 453,
+        "width": 20,
+        "height": 90,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1205,
+        "y": 508,
+        "width": 140,
+        "height": 20,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1160,
+        "y": 583,
+        "width": 26,
+        "height": 130,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1250,
+        "y": 583,
+        "width": 26,
+        "height": 130,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1205,
+        "y": 399,
+        "width": 120,
+        "height": 18,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1300,
+        "y": 598,
+        "width": 20,
+        "height": 100,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1390,
+        "y": 598,
+        "width": 20,
+        "height": 100,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1345,
+        "y": 539,
+        "width": 115,
+        "height": 18,
+        "material": "glass",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1065,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1205,
+        "y": 474,
+        "radius": 24
+      },
+      {
+        "x": 1345,
+        "y": 624,
+        "radius": 24
+      }
+    ],
+    "tnts": [],
+    "starThresholds": [
+      2400,
+      3555,
+      5300
+    ]
+  },
+  {
+    "id": "level-07",
+    "name": "Sky Piercer",
+    "description": "Pinch in flight with the yellow Dart to smash right through timber.",
+    "projectiles": [
+      "dart",
+      "dart",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1020,
+        "y": 568,
+        "width": 30,
+        "height": 160,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1070,
+        "y": 568,
+        "width": 30,
+        "height": 160,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1180,
+        "y": 578,
+        "width": 26,
+        "height": 140,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1310,
+        "y": 578,
+        "width": 26,
+        "height": 140,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1245,
+        "y": 497,
+        "width": 160,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1245,
+        "y": 441,
+        "width": 24,
+        "height": 90,
+        "material": "glass",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1220,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1275,
+        "y": 624,
+        "radius": 24
+      }
+    ],
+    "tnts": [
+      {
+        "x": 1130,
+        "y": 625,
+        "size": 46
+      }
+    ],
+    "starThresholds": [
+      1600,
+      2881,
+      4295
+    ]
+  },
+  {
+    "id": "level-08",
+    "name": "Fuse Drop",
+    "description": "Pinch the dark Bomb in flight—or let its 1s fuse blow open the stone vault.",
+    "projectiles": [
+      "bomb",
+      "bomb",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1040,
+        "y": 583,
+        "width": 30,
+        "height": 130,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1240,
+        "y": 583,
+        "width": 30,
+        "height": 130,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1140,
+        "y": 503,
+        "width": 240,
+        "height": 30,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1080,
+        "y": 443,
+        "width": 24,
+        "height": 90,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1200,
+        "y": 443,
+        "width": 24,
+        "height": 90,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1140,
+        "y": 386,
+        "width": 160,
+        "height": 24,
+        "material": "stone",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1110,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1175,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1140,
+        "y": 464,
+        "radius": 24
+      }
+    ],
+    "tnts": [],
+    "starThresholds": [
+      2400,
+      3616,
+      5392
+    ]
+  },
+  {
+    "id": "level-09",
+    "name": "Backswing",
+    "description": "Arc past the stone wall and pinch to reverse the green Boomer back into the pocket.",
+    "projectiles": [
+      "boomer",
+      "boomer",
+      "bomb",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 1010,
+        "y": 533,
+        "width": 36,
+        "height": 230,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1055,
+        "y": 533,
+        "width": 36,
+        "height": 230,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1140,
+        "y": 593,
+        "width": 22,
+        "height": 110,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1260,
+        "y": 593,
+        "width": 22,
+        "height": 110,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1200,
+        "y": 528,
+        "width": 150,
+        "height": 20,
+        "material": "wood",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1200,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1200,
+        "y": 494,
+        "radius": 24
+      }
+    ],
+    "tnts": [
+      {
+        "x": 1140,
+        "y": 495,
+        "size": 46
+      }
+    ],
+    "starThresholds": [
+      1600,
+      3451,
+      5146
+    ]
+  },
+  {
+    "id": "level-10",
+    "name": "Twin Towers",
+    "description": "Two spaced outposts guarded by wood and stone. Chain the blasts.",
+    "projectiles": [
+      "splitter",
+      "bomb",
+      "dart",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 950,
+        "y": 588,
+        "width": 24,
+        "height": 120,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1060,
+        "y": 588,
+        "width": 24,
+        "height": 120,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1005,
+        "y": 517,
+        "width": 140,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 965,
+        "y": 461,
+        "width": 20,
+        "height": 90,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1045,
+        "y": 461,
+        "width": 20,
+        "height": 90,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1005,
+        "y": 406,
+        "width": 120,
+        "height": 20,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1240,
+        "y": 588,
+        "width": 28,
+        "height": 120,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1370,
+        "y": 588,
+        "width": 28,
+        "height": 120,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1305,
+        "y": 516,
+        "width": 165,
+        "height": 24,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1255,
+        "y": 459,
+        "width": 22,
+        "height": 90,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1355,
+        "y": 459,
+        "width": 22,
+        "height": 90,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1305,
+        "y": 404,
+        "width": 130,
+        "height": 20,
+        "material": "glass",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 1005,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1005,
+        "y": 482,
+        "radius": 24
+      },
+      {
+        "x": 1305,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1305,
+        "y": 480,
+        "radius": 24
+      }
+    ],
+    "tnts": [
+      {
+        "x": 1150,
+        "y": 625,
+        "size": 46
+      }
+    ],
+    "starThresholds": [
+      3200,
+      5170,
+      7708
+    ]
+  },
+  {
+    "id": "level-11",
+    "name": "The Fortress",
+    "description": "A fortified keep with stone battlements, glass skylight, and a volatile core.",
+    "projectiles": [
+      "dart",
+      "bomb",
+      "splitter",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 940,
+        "y": 578,
+        "width": 28,
+        "height": 140,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1030,
+        "y": 578,
+        "width": 24,
+        "height": 140,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 985,
+        "y": 497,
+        "width": 125,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1090,
+        "y": 573,
+        "width": 28,
+        "height": 150,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1240,
+        "y": 573,
+        "width": 28,
+        "height": 150,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1165,
+        "y": 485,
+        "width": 190,
+        "height": 26,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1110,
+        "y": 424.5,
+        "width": 20,
+        "height": 95,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1220,
+        "y": 424.5,
+        "width": 20,
+        "height": 95,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1165,
+        "y": 366,
+        "width": 145,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1310,
+        "y": 583,
+        "width": 24,
+        "height": 130,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1410,
+        "y": 583,
+        "width": 24,
+        "height": 130,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1360,
+        "y": 507,
+        "width": 135,
+        "height": 22,
+        "material": "wood",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 985,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1165,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1165,
+        "y": 448,
+        "radius": 24
+      },
+      {
+        "x": 1360,
+        "y": 624,
+        "radius": 24
+      }
+    ],
+    "tnts": [
+      {
+        "x": 1165,
+        "y": 332,
+        "size": 46
+      },
+      {
+        "x": 1275,
+        "y": 625,
+        "size": 46
+      }
+    ],
+    "starThresholds": [
+      3200,
+      5459,
+      8138
+    ]
+  },
+  {
+    "id": "level-12",
+    "name": "Grand Citadel",
+    "description": "Master every projectile to bring down the final Gloop stronghold.",
+    "projectiles": [
+      "splitter",
+      "dart",
+      "bomb",
+      "boomer",
+      "plain"
+    ],
+    "blocks": [
+      {
+        "x": 930,
+        "y": 583,
+        "width": 22,
+        "height": 130,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1020,
+        "y": 583,
+        "width": 26,
+        "height": 130,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 975,
+        "y": 508,
+        "width": 120,
+        "height": 20,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1090,
+        "y": 573,
+        "width": 30,
+        "height": 150,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1230,
+        "y": 573,
+        "width": 30,
+        "height": 150,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1160,
+        "y": 485,
+        "width": 180,
+        "height": 26,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1110,
+        "y": 424.5,
+        "width": 22,
+        "height": 95,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1210,
+        "y": 424.5,
+        "width": 22,
+        "height": 95,
+        "material": "wood",
+        "angle": 0
+      },
+      {
+        "x": 1160,
+        "y": 367,
+        "width": 135,
+        "height": 20,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1300,
+        "y": 560.5,
+        "width": 28,
+        "height": 175,
+        "material": "stone",
+        "angle": 0
+      },
+      {
+        "x": 1360,
+        "y": 593,
+        "width": 22,
+        "height": 110,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1450,
+        "y": 593,
+        "width": 22,
+        "height": 110,
+        "material": "glass",
+        "angle": 0
+      },
+      {
+        "x": 1405,
+        "y": 528,
+        "width": 125,
+        "height": 20,
+        "material": "wood",
+        "angle": 0
+      }
+    ],
+    "gloops": [
+      {
+        "x": 975,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1160,
+        "y": 624,
+        "radius": 24
+      },
+      {
+        "x": 1160,
+        "y": 448,
+        "radius": 24
+      },
+      {
+        "x": 1405,
+        "y": 624,
+        "radius": 24
+      }
+    ],
+    "tnts": [
+      {
+        "x": 1055,
+        "y": 625,
+        "size": 46
+      },
+      {
+        "x": 1160,
+        "y": 334,
+        "size": 46
+      }
+    ],
+    "starThresholds": [
+      3200,
+      6050,
+      9020
+    ]
+  }
+]

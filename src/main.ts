@@ -1,0 +1,837 @@
+import { CONFIG } from './config.ts';
+import { generateDailyChallengeLevel } from './game/dailyChallenge.ts';
+import { mirrorLevelForHandedness, type SlingshotHeight } from './game/levelSchema.ts';
+import { BUILTIN_LEVELS } from './game/levels.ts';
+import { GameSimulation } from './game/physics.ts';
+import { TwoPlayerController } from './game/twoPlayer.ts';
+import type { LevelDefinition, ProgressMap } from './game/types.ts';
+import { HandInput, type HandStatus } from './input/HandInput.ts';
+import type { InputFrame, InputSource } from './input/InputSource.ts';
+import { PointerInput } from './input/PointerInput.ts';
+import { ReplayInput } from './input/ReplayInput.ts';
+import { PinchCalibrator } from './input/calibration.ts';
+import { Renderer } from './render/renderer.ts';
+import { AppUi, type TutorialProgress } from './ui/appUi.ts';
+import { FpsCounter } from './ui/fpsCounter.ts';
+import {
+  HoverSelectTracker,
+  OpenPalmPauseTracker,
+  findMagneticHoverCandidate,
+  type HoverRectLike,
+} from './ui/hoverSelect.ts';
+import { LevelEditorController } from './ui/levelEditor.ts';
+import {
+  isLevelUnlocked,
+  loadCustomLevels,
+  loadProgress,
+  loadSettings,
+  saveCustomLevels,
+  saveLevelProgress,
+  saveSettings,
+  type UserSettings,
+} from './ui/progressStorage.ts';
+import { saveLastShotClip, type LastShotReplay } from './ui/shotClipRecorder.ts';
+import { SoundEngine } from './ui/soundEngine.ts';
+import { UiSnowOverlay } from './ui/uiSnowOverlay.ts';
+import { clientToLogical, computeLetterboxRect, type LetterboxRect } from './ui/viewport.ts';
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const uiSnowCanvas = document.getElementById('ui-snow-canvas') as HTMLCanvasElement | null;
+const videoEl = document.getElementById('webcam-video') as HTMLVideoElement;
+const uiLayer = document.getElementById('ui-layer') as HTMLElement;
+
+const renderer = new Renderer(canvas);
+const uiSnowOverlay = new UiSnowOverlay(uiSnowCanvas);
+const soundEngine = new SoundEngine();
+const simulation = new GameSimulation(soundEngine);
+const fpsCounter = new FpsCounter();
+const editor = new LevelEditorController(BUILTIN_LEVELS[0]);
+const twoPlayer = new TwoPlayerController();
+const calibrator = new PinchCalibrator();
+const openPalmTracker = new OpenPalmPauseTracker();
+const hoverTracker = new HoverSelectTracker();
+
+const reducedMotionQuery =
+  typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+if (reducedMotionQuery) {
+  simulation.setReducedMotion(reducedMotionQuery.matches);
+  reducedMotionQuery.addEventListener?.('change', (ev) => {
+    simulation.setReducedMotion(ev.matches);
+  });
+}
+
+window.addEventListener('pointerdown', () => soundEngine.unlock(), { passive: true });
+window.addEventListener('keydown', () => soundEngine.unlock(), { passive: true });
+
+let progress: ProgressMap = loadProgress();
+let customLevels: LevelDefinition[] = loadCustomLevels();
+let settings: UserSettings = loadSettings();
+simulation.setSnowEnabled(settings.snowEnabled);
+let currentLevel: LevelDefinition = BUILTIN_LEVELS[0]!;
+let recordedWinForTick = -1;
+
+let tutorial: TutorialProgress = {
+  active: false,
+  pinched: false,
+  pulled: false,
+  released: false,
+};
+
+let lastShotReplay: LastShotReplay | null = null;
+let recordingSnapshot: LevelDefinition | null = null;
+let recordingFrames: InputFrame[] = [];
+let recordingStartMs = 0;
+let savingClip = false;
+let clipNotice: string | null = null;
+let clipNoticeUntilMs = 0;
+
+let lastTurnScore = 0;
+let lastShotsCompleted = 0;
+
+let currentRect: LetterboxRect = computeLetterboxRect(window.innerWidth, window.innerHeight);
+
+function applyLetterboxLayout(): void {
+  currentRect = computeLetterboxRect(
+    window.innerWidth,
+    window.innerHeight,
+    CONFIG.display.logicalWidth,
+    CONFIG.display.logicalHeight,
+  );
+  canvas.style.left = `${currentRect.left}px`;
+  canvas.style.top = `${currentRect.top}px`;
+  canvas.style.width = `${currentRect.width}px`;
+  canvas.style.height = `${currentRect.height}px`;
+  if (uiSnowCanvas) {
+    uiSnowCanvas.style.left = `${currentRect.left}px`;
+    uiSnowCanvas.style.top = `${currentRect.top}px`;
+    uiSnowCanvas.style.width = `${currentRect.width}px`;
+    uiSnowCanvas.style.height = `${currentRect.height}px`;
+  }
+}
+
+applyLetterboxLayout();
+window.addEventListener('resize', applyLetterboxLayout);
+
+const toLogical = (clientX: number, clientY: number) =>
+  clientToLogical(clientX, clientY, currentRect, CONFIG.display.logicalWidth, CONFIG.display.logicalHeight);
+
+const pointerInput = new PointerInput(canvas, toLogical);
+let handInput: HandInput | null = null;
+let handStatus: HandStatus = 'idle';
+let handErrorDetail: string | null = null;
+let activeInput: InputSource = pointerInput;
+
+function switchToMouse(): void {
+  if (handInput) {
+    handInput.dispose();
+    handInput = null;
+  }
+  handStatus = 'idle';
+  handErrorDetail = null;
+  activeInput = pointerInput;
+}
+
+function switchToHand(): void {
+  if (handInput) {
+    handInput.dispose();
+  }
+  handStatus = 'loading';
+  handErrorDetail = null;
+  const nextHand = new HandInput(videoEl, (status, detail) => {
+    handStatus = status;
+    handErrorDetail = detail;
+  });
+  if (settings.pinchOnThreshold !== undefined && settings.pinchOffThreshold !== undefined) {
+    nextHand.setPinchThresholds(settings.pinchOnThreshold, settings.pinchOffThreshold);
+  }
+  nextHand.setSensitivity(settings.sensitivity);
+  handInput = nextHand;
+  activeInput = nextHand;
+  void nextHand.start();
+}
+
+function resetShotCapture(): void {
+  recordingSnapshot = null;
+  recordingFrames = [];
+  lastTurnScore = 0;
+  lastShotsCompleted = 0;
+}
+
+function loadPlayableLevel(level: LevelDefinition): void {
+  currentLevel = level;
+  recordedWinForTick = -1;
+  resetShotCapture();
+  const oriented = mirrorLevelForHandedness(level, settings.handedness, settings.slingshotHeight);
+  simulation.loadLevel(oriented);
+  if (twoPlayer.isEnabled()) {
+    twoPlayer.resetMatch();
+  }
+}
+
+const params = new URLSearchParams(window.location.search);
+const startDirectlyInPlay =
+  params.get('mode') === 'sandbox' ||
+  params.get('input') === 'replay' ||
+  params.get('screen') === 'playing';
+
+const ui = new AppUi(
+  uiLayer,
+  {
+    onPlay() {
+      tutorial.active = false;
+      simulation.setPaused(false);
+      // Load the first unlocked uncompleted level (or Level 1 if all completed)
+      let targetIdx = 0;
+      for (let i = 0; i < BUILTIN_LEVELS.length; i++) {
+        if (isLevelUnlocked(i, BUILTIN_LEVELS, progress) && !progress[BUILTIN_LEVELS[i]!.id]?.completed) {
+          targetIdx = i;
+          break;
+        }
+      }
+      loadPlayableLevel(BUILTIN_LEVELS[targetIdx]!);
+    },
+    onSelectLevel(level) {
+      tutorial.active = false;
+      simulation.setPaused(false);
+      loadPlayableLevel(level);
+    },
+    onRestart() {
+      simulation.setPaused(false);
+      if (simulation.getRenderState().mode === 'sandbox') {
+        simulation.loadSandbox();
+      } else {
+        loadPlayableLevel(currentLevel);
+      }
+    },
+    onNextLevel() {
+      const idx = BUILTIN_LEVELS.findIndex((l) => l.id === currentLevel.id);
+      if (idx >= 0 && idx + 1 < BUILTIN_LEVELS.length) {
+        tutorial.active = false;
+        simulation.setPaused(false);
+        loadPlayableLevel(BUILTIN_LEVELS[idx + 1]!);
+      }
+    },
+    onOpenSandbox() {
+      tutorial.active = false;
+      simulation.setPaused(false);
+      simulation.loadSandbox();
+    },
+    onStartTutorial() {
+      tutorial = { active: true, pinched: false, pulled: false, released: false };
+      simulation.setPaused(false);
+      loadPlayableLevel(BUILTIN_LEVELS[0]!);
+    },
+    onStartDaily() {
+      tutorial.active = false;
+      simulation.setPaused(false);
+      loadPlayableLevel(generateDailyChallengeLevel());
+    },
+    onToggleTwoPlayer() {
+      twoPlayer.setEnabled(!twoPlayer.isEnabled());
+      if (ui.getScreen() === 'playing') {
+        loadPlayableLevel(currentLevel);
+      }
+    },
+    onToggleHandedness() {
+      settings = {
+        ...settings,
+        handedness: settings.handedness === 'right' ? 'left' : 'right',
+      };
+      saveSettings(settings);
+      loadPlayableLevel(currentLevel);
+    },
+    onCycleSlingshotHeight() {
+      const order: SlingshotHeight[] = ['low', 'middle', 'high'];
+      const idx = order.indexOf(settings.slingshotHeight);
+      const next = order[(idx + 1) % order.length]!;
+      settings = { ...settings, slingshotHeight: next };
+      saveSettings(settings);
+      loadPlayableLevel(currentLevel);
+    },
+    onChangeSensitivity(sensitivity) {
+      settings = { ...settings, sensitivity };
+      saveSettings(settings);
+      handInput?.setSensitivity(sensitivity);
+    },
+    onTogglePause() {
+      const nextPaused = !simulation.isPaused();
+      simulation.setPaused(nextPaused);
+      ui.setScreen(nextPaused ? 'pause' : 'playing');
+    },
+    onResumeGame() {
+      simulation.setPaused(false);
+    },
+    onGoMainMenu() {
+      simulation.setPaused(false);
+      tutorial.active = false;
+      loadPlayableLevel(BUILTIN_LEVELS[0]!);
+    },
+    onOpenCalibration() {
+      calibrator.reset();
+      simulation.setPaused(true);
+    },
+    onCloseCalibration() {
+      simulation.setPaused(false);
+    },
+    onResetCalibration() {
+      calibrator.reset();
+    },
+    onApplyCalibration(result) {
+      settings = {
+        ...settings,
+        pinchOnThreshold: result.onThreshold,
+        pinchOffThreshold: result.offThreshold,
+      };
+      saveSettings(settings);
+      handInput?.setPinchThresholds(result.onThreshold, result.offThreshold);
+      simulation.setPaused(false);
+    },
+    onSaveLastShot() {
+      if (!lastShotReplay || savingClip) return;
+      savingClip = true;
+      clipNotice = 'Recording last shot clip on your device...';
+      clipNoticeUntilMs = performance.now() + 8000;
+      void saveLastShotClip(lastShotReplay).then((res) => {
+        savingClip = false;
+        clipNotice = res.message;
+        clipNoticeUntilMs = performance.now() + 6000;
+      });
+    },
+    onUseMouse() {
+      switchToMouse();
+    },
+    onUseHand() {
+      switchToHand();
+    },
+    onToggleDebug() {
+      fpsCounter.toggle();
+    },
+    onToggleMute() {
+      soundEngine.toggleMute();
+    },
+    onToggleSnow() {
+      settings = { ...settings, snowEnabled: !settings.snowEnabled };
+      saveSettings(settings);
+      simulation.setSnowEnabled(settings.snowEnabled);
+      if (settings.snowEnabled) {
+        soundEngine.onWinterBell(1.08);
+      }
+    },
+    onOpenEditor() {
+      tutorial.active = false;
+      simulation.setPaused(false);
+      simulation.loadLevel(editor.getDraft());
+    },
+    onCloseEditor() {
+      loadPlayableLevel(currentLevel);
+    },
+    onEditorChanged() {
+      const check = editor.validateDraft();
+      if (check.valid && check.level) {
+        simulation.loadLevel(check.level);
+      }
+    },
+    onTestEditorLevel(level) {
+      simulation.setPaused(false);
+      loadPlayableLevel(level);
+    },
+    onSaveCustomLevel(level) {
+      const existingIdx = customLevels.findIndex((l) => l.id === level.id);
+      if (existingIdx >= 0) {
+        customLevels[existingIdx] = level;
+      } else {
+        customLevels = [...customLevels, level];
+      }
+      saveCustomLevels(customLevels);
+    },
+  },
+  startDirectlyInPlay ? 'playing' : 'main-menu',
+);
+
+// Canvas pointer listeners for Level Editor placement/drag
+canvas.addEventListener('pointerdown', (ev) => {
+  if (!ui.isEditorOpen()) return;
+  const pos = toLogical(ev.clientX, ev.clientY);
+  editor.onPointerDown(pos.x, pos.y);
+});
+canvas.addEventListener('pointermove', (ev) => {
+  if (!ui.isEditorOpen()) return;
+  const pos = toLogical(ev.clientX, ev.clientY);
+  editor.onPointerMove(pos.x, pos.y);
+});
+window.addEventListener('pointerup', () => {
+  if (!ui.isEditorOpen()) return;
+  editor.onPointerUp();
+  const check = editor.validateDraft();
+  if (check.valid && check.level) {
+    simulation.loadLevel(check.level);
+  }
+});
+
+// Toggle FPS / Debug overlay with D key, Delete in editor, Escape to pause
+window.addEventListener('keydown', (ev) => {
+  const target = ev.target as HTMLElement | null;
+  const isTyping =
+    target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
+  if (isTyping) return;
+
+  if (ev.code === CONFIG.display.fpsToggleKey) {
+    fpsCounter.toggle();
+    return;
+  }
+
+  if (ev.code === 'Escape' && !ui.isEditorOpen() && !ui.isCalibrationOpen()) {
+    const scr = ui.getScreen();
+    if (scr === 'playing') {
+      simulation.setPaused(true);
+      ui.setScreen('pause');
+    } else if (scr === 'pause') {
+      simulation.setPaused(false);
+      ui.setScreen('playing');
+    } else if (scr === 'levels' || scr === 'modes' || scr === 'create' || scr === 'settings') {
+      ui.setScreen('main-menu');
+    }
+    return;
+  }
+
+  if (ui.isEditorOpen() && (ev.code === 'Delete' || ev.code === 'Backspace')) {
+    if (editor.deleteSelected()) {
+      const check = editor.validateDraft();
+      if (check.valid && check.level) {
+        simulation.loadLevel(check.level);
+      }
+    }
+  }
+});
+
+// Initial mode from query params
+const forceHoverSelect = params.get('hover') === '1';
+let pointerHoverPos: { x: number; y: number } | null = null;
+if (forceHoverSelect) {
+  window.addEventListener('pointermove', (ev) => {
+    pointerHoverPos = toLogical(ev.clientX, ev.clientY);
+  });
+}
+if (params.get('mode') === 'sandbox') {
+  simulation.loadSandbox();
+  switchToMouse();
+} else if (params.get('input') === 'mouse') {
+  loadPlayableLevel(BUILTIN_LEVELS[0]!);
+  switchToMouse();
+} else if (params.get('input') === 'replay') {
+  loadPlayableLevel(BUILTIN_LEVELS[0]!);
+  activeInput = new ReplayInput([], true);
+} else {
+  loadPlayableLevel(BUILTIN_LEVELS[0]!);
+  switchToHand();
+}
+
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+function findMagneticHoverTarget(
+  logicalX: number,
+  logicalY: number,
+): { target: HTMLButtonElement | null; snappedX: number; snappedY: number } {
+  const buttons = Array.from(
+    uiLayer.querySelectorAll<HTMLButtonElement>('button.ps-btn, button.ps-level-card'),
+  );
+
+  if (typeof document === 'undefined' || currentRect.width <= 0 || currentRect.height <= 0) {
+    for (const b of buttons) b.classList.remove('ps-hover-active');
+    return { target: null, snappedX: logicalX, snappedY: logicalY };
+  }
+
+  const clientX = currentRect.left + (logicalX / CONFIG.display.logicalWidth) * currentRect.width;
+  const clientY = currentRect.top + (logicalY / CONFIG.display.logicalHeight) * currentRect.height;
+
+  const visibleButtons: HTMLButtonElement[] = [];
+  const rects: HoverRectLike[] = [];
+  for (const btn of buttons) {
+    const r = btn.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0 || btn.offsetParent === null) {
+      btn.classList.remove('ps-hover-active');
+      continue;
+    }
+    visibleButtons.push(btn);
+    rects.push({
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      disabled: btn.disabled,
+    });
+  }
+
+  const match = findMagneticHoverCandidate(
+    clientX,
+    clientY,
+    rects,
+    CONFIG.hand.hoverMagnetMarginPx,
+    CONFIG.hand.hoverMagnetStrength,
+  );
+
+  if (!match) {
+    for (const b of buttons) b.classList.remove('ps-hover-active');
+    return { target: null, snappedX: logicalX, snappedY: logicalY };
+  }
+
+  const matchedBtn = visibleButtons[match.index]!;
+  for (const b of buttons) {
+    b.classList.toggle('ps-hover-active', b === matchedBtn);
+  }
+  const snappedLogical = toLogical(match.snappedX, match.snappedY);
+  return {
+    target: matchedBtn,
+    snappedX: snappedLogical.x,
+    snappedY: snappedLogical.y,
+  };
+}
+
+// Expose read-only inspection hook for Playwright E2E assertions without mutating state
+declare global {
+  interface Window {
+    __PINCH_SIEGE_DEBUG__?: () => {
+      fpsVisible: boolean;
+      fps: number;
+      rect: LetterboxRect;
+      state: ReturnType<GameSimulation['getRenderState']>;
+      inputKind: InputSource['kind'];
+      handStatus: HandStatus;
+      handedness: UserSettings['handedness'];
+      twoPlayer: ReturnType<TwoPlayerController['getState']>;
+      tutorial: TutorialProgress;
+      hasLastShot: boolean;
+      frameTimes: {
+        avgMs: number;
+        p95Ms: number;
+        workAvgMs: number;
+        workP95Ms: number;
+        physicsMs: number;
+        renderMs: number;
+        trackingMs: number;
+        sampleCount: number;
+      };
+    };
+    __PINCH_SIEGE_SET_REPLAY__?: (frames: InputFrame[]) => void;
+  }
+}
+
+window.__PINCH_SIEGE_SET_REPLAY__ = (frames: InputFrame[]) => {
+  hoverTracker.reset();
+  activeInput = new ReplayInput(frames, true);
+};
+
+uiLayer.addEventListener(
+  'click',
+  (ev) => {
+    if (!settings.snowEnabled) return;
+    const btn = (ev.target as HTMLElement | null)?.closest('button.ps-btn, button.ps-level-card');
+    if (!btn) return;
+    const pt = uiSnowOverlay.puffElement(btn, currentRect);
+    if (pt) {
+      simulation.spawnSnowPuff(pt.x, pt.y, CONFIG.winter.puffCountButton);
+      soundEngine.onSnowCrunch(0.5);
+    }
+  },
+  true,
+);
+
+let lastFrameMs = performance.now();
+let prevCursorX = 0;
+let prevCursorY = 0;
+let hasPrevCursor = false;
+
+const FRAME_SAMPLE_CAP = 120;
+const frameIntervalSamples: number[] = [];
+const frameWorkSamples: number[] = [];
+let latestFrameTimes = {
+  avgMs: 16.67,
+  p95Ms: 16.67,
+  workAvgMs: 0,
+  workP95Ms: 0,
+  physicsMs: 0,
+  renderMs: 0,
+  trackingMs: 0,
+  sampleCount: 0,
+};
+
+function pushFrameSample(arr: number[], value: number): void {
+  arr.push(value);
+  if (arr.length > FRAME_SAMPLE_CAP) {
+    arr.shift();
+  }
+}
+
+function summarizeSamples(arr: readonly number[]): { avg: number; p95: number } {
+  if (arr.length === 0) return { avg: 0, p95: 0 };
+  let sum = 0;
+  for (let i = 0; i < arr.length; i++) sum += arr[i]!;
+  const sorted = [...arr].sort((a, b) => a - b);
+  const p95Idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95));
+  return { avg: sum / arr.length, p95: sorted[p95Idx]! };
+}
+
+function frame(nowMs: number): void {
+  const workStartMs = performance.now();
+  const dtSeconds = Math.max(0, (nowMs - lastFrameMs) / 1000);
+  if (lastFrameMs > 0 && dtSeconds > 0 && dtSeconds < 0.25) {
+    pushFrameSample(frameIntervalSamples, dtSeconds * 1000);
+  }
+  lastFrameMs = nowMs;
+
+  if (clipNotice && !savingClip && nowMs > clipNoticeUntilMs) {
+    clipNotice = null;
+  }
+
+  const fps = fpsCounter.recordFrame(nowMs);
+  const trackStartMs = performance.now();
+  const rawInputFrame: InputFrame = ui.isEditorOpen()
+    ? { x: 0, y: 0, pinching: false, confidence: 0, t: nowMs }
+    : activeInput.poll(nowMs);
+
+  const handMetrics = handInput ? handInput.getMetrics(nowMs) : null;
+  const trackingMs = performance.now() - trackStartMs;
+
+  // Calibration sampling
+  if (ui.isCalibrationOpen() && handMetrics && Number.isFinite(handMetrics.pinchRatio)) {
+    calibrator.update(handMetrics.pinchRatio);
+  }
+
+  // Open palm 1.5s pause gesture (active only in hand mode when not in editor/calibration)
+  let openPalmProgress = 0;
+  if (
+    activeInput.kind === 'hand' &&
+    handMetrics?.status === 'ready' &&
+    !ui.isEditorOpen() &&
+    !ui.isCalibrationOpen()
+  ) {
+    const palmRes = openPalmTracker.update(handMetrics.openPalm, nowMs);
+    openPalmProgress = palmRes.progress;
+    if (palmRes.triggered && (ui.getScreen() === 'playing' || ui.getScreen() === 'pause')) {
+      const nextPaused = !simulation.isPaused();
+      simulation.setPaused(nextPaused);
+      ui.setScreen(nextPaused ? 'pause' : 'playing');
+    }
+  } else {
+    openPalmTracker.reset();
+  }
+
+  // Hover-to-click menu buttons (1.0 s dwell + slight magnetic pull) in hand/replay mode (or ?hover=1)
+  let hoverProgress = 0;
+  let displayCursorFrame: InputFrame = rawInputFrame;
+  const hoverEnabled =
+    activeInput.kind === 'hand' || activeInput.kind === 'replay' || forceHoverSelect;
+  const hoverCoord =
+    activeInput.kind === 'hand' || activeInput.kind === 'replay'
+      ? rawInputFrame
+      : pointerHoverPos
+        ? { x: pointerHoverPos.x, y: pointerHoverPos.y, confidence: 1, pinching: rawInputFrame.pinching }
+        : rawInputFrame;
+
+  if (hoverEnabled && hoverCoord.confidence > 0 && !hoverCoord.pinching && !ui.isEditorOpen()) {
+    const mag = findMagneticHoverTarget(hoverCoord.x, hoverCoord.y);
+    const hoverRes = hoverTracker.update(mag.target, nowMs);
+    hoverProgress = hoverRes.progress;
+    displayCursorFrame = { ...rawInputFrame, x: mag.snappedX, y: mag.snappedY };
+  } else {
+    hoverTracker.reset();
+    for (const b of uiLayer.querySelectorAll('.ps-hover-active')) {
+      b.classList.remove('ps-hover-active');
+    }
+  }
+
+  const physStartMs = performance.now();
+  // Capture lightweight replay frames for the current shot so "Save Last Shot" works on demand
+  const preAdvanceState = simulation.getRenderState();
+  const canPlaySimulation =
+    !ui.isEditorOpen() && !ui.isMenuBlockingPlay() && !preAdvanceState.paused;
+
+  if (canPlaySimulation && preAdvanceState.mode === 'level') {
+    if (
+      recordingSnapshot === null &&
+      preAdvanceState.shotPhase === 'ready' &&
+      rawInputFrame.pinching
+    ) {
+      recordingSnapshot = simulation.captureCurrentLevelSnapshot();
+      recordingStartMs = nowMs;
+      recordingFrames = [];
+    }
+    if (recordingSnapshot !== null) {
+      recordingFrames.push({ ...rawInputFrame, t: nowMs - recordingStartMs });
+    }
+    simulation.advance(dtSeconds, rawInputFrame);
+  } else if (canPlaySimulation) {
+    simulation.advance(dtSeconds, rawInputFrame);
+  }
+
+  const cursorX =
+    displayCursorFrame.confidence > 0
+      ? displayCursorFrame.x
+      : pointerHoverPos
+        ? pointerHoverPos.x
+        : undefined;
+  const cursorY =
+    displayCursorFrame.confidence > 0
+      ? displayCursorFrame.y
+      : pointerHoverPos
+        ? pointerHoverPos.y
+        : undefined;
+  let cursorSpeed = 0;
+  if (cursorX !== undefined && cursorY !== undefined) {
+    if (hasPrevCursor) {
+      cursorSpeed = Math.hypot(cursorX - prevCursorX, cursorY - prevCursorY);
+    }
+    prevCursorX = cursorX;
+    prevCursorY = cursorY;
+    hasPrevCursor = true;
+  } else {
+    hasPrevCursor = false;
+  }
+
+  simulation.stepSnowEffects(dtSeconds, cursorX, cursorY, cursorSpeed);
+  const physicsMs = performance.now() - physStartMs;
+
+  const state = simulation.getRenderState();
+
+  // Tutorial progress tracking
+  if (tutorial.active && state.mode === 'level') {
+    if (state.slingshot.aiming) {
+      tutorial.pinched = true;
+      const pullDist = Math.hypot(
+        state.slingshot.pouchX - state.slingshot.anchorX,
+        state.slingshot.pouchY - state.slingshot.anchorY,
+      );
+      if (pullDist >= 45) {
+        tutorial.pulled = true;
+      }
+    }
+    if (state.shotPhase === 'flying' && tutorial.pulled) {
+      tutorial.released = true;
+    }
+  }
+
+  // Finalize last-shot replay buffer & Two-player turn advancement when a shot ends
+  if (state.shotsCompleted > lastShotsCompleted) {
+    lastShotsCompleted = state.shotsCompleted;
+    if (recordingSnapshot && recordingFrames.length > 0) {
+      lastShotReplay = {
+        snapshotLevel: recordingSnapshot,
+        frames: recordingFrames,
+      };
+    }
+    recordingSnapshot = null;
+    recordingFrames = [];
+
+    const shotDelta = state.score - lastTurnScore;
+    lastTurnScore = state.score;
+    twoPlayer.recordShotDelta(shotDelta);
+  }
+
+  if (
+    state.mode === 'level' &&
+    state.status === 'won' &&
+    state.levelId &&
+    recordedWinForTick !== state.ticksElapsed
+  ) {
+    if (!ui.isEditorOpen() && !twoPlayer.isEnabled()) {
+      recordedWinForTick = state.ticksElapsed;
+      progress = saveLevelProgress(state.levelId, state.stars, state.score);
+    }
+  }
+
+  const renderStartMs = performance.now();
+  renderer.render(state, {
+    showDebug: fpsCounter.isVisible(),
+    fps,
+    inputKind: activeInput.kind,
+    inputFrame: displayCursorFrame,
+    handVideo: handInput ? handInput.getVideoElement() : null,
+    handLandmarks: handInput ? handInput.getLatestLandmarks() : null,
+    handMetrics,
+    editorDraftBodies: ui.isEditorOpen() ? editor.getOverlayItems() : undefined,
+    hoverProgress,
+    openPalmProgress,
+    dtSeconds,
+    frameTimes: latestFrameTimes,
+  });
+
+  const uiSwipe = uiSnowOverlay.update({
+    uiLayer,
+    rect: currentRect,
+    dtSeconds,
+    snowEnabled: state.snowEnabled,
+    reducedMotion: state.reducedMotion,
+    cursorX: cursorX ?? -9999,
+    cursorY: cursorY ?? -9999,
+    cursorSpeed,
+  });
+  if (uiSwipe) {
+    simulation.spawnSnowPuff(uiSwipe.x, uiSwipe.y, 4);
+    soundEngine.onSnowCrunch(0.35);
+  }
+  const renderMs = performance.now() - renderStartMs;
+
+  ui.update({
+    state,
+    levels: BUILTIN_LEVELS,
+    customLevels,
+    progress,
+    inputKind: activeInput.kind,
+    handStatus,
+    handErrorDetail,
+    handMetrics,
+    showDebug: fpsCounter.isVisible(),
+    muted: soundEngine.isMuted(),
+    snowEnabled: settings.snowEnabled,
+    handedness: settings.handedness,
+    slingshotHeight: settings.slingshotHeight,
+    sensitivity: settings.sensitivity,
+    twoPlayer: twoPlayer.getState(),
+    tutorial,
+    calibration: calibrator.getSnapshot(),
+    hasLastShot: lastShotReplay !== null,
+    savingClip,
+    clipNotice,
+    fps,
+    editor,
+  });
+
+  const workMs = performance.now() - workStartMs;
+  pushFrameSample(frameWorkSamples, workMs);
+  const intervalStats = summarizeSamples(frameIntervalSamples);
+  const workStats = summarizeSamples(frameWorkSamples);
+  latestFrameTimes = {
+    avgMs: intervalStats.avg || 16.67,
+    p95Ms: intervalStats.p95 || 16.67,
+    workAvgMs: workStats.avg,
+    workP95Ms: workStats.p95,
+    physicsMs,
+    renderMs,
+    trackingMs,
+    sampleCount: frameIntervalSamples.length,
+  };
+
+  window.__PINCH_SIEGE_DEBUG__ = () => ({
+    fpsVisible: fpsCounter.isVisible(),
+    fps: fpsCounter.getFps(),
+    rect: currentRect,
+    state,
+    inputKind: activeInput.kind,
+    handStatus,
+    handedness: settings.handedness,
+    twoPlayer: twoPlayer.getState(),
+    tutorial: { ...tutorial },
+    hasLastShot: lastShotReplay !== null,
+    frameTimes: latestFrameTimes,
+  });
+
+  window.requestAnimationFrame(frame);
+}
+
+window.requestAnimationFrame(frame);

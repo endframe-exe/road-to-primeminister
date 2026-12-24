@@ -1,0 +1,1366 @@
+import { CONFIG, type ProjectileKind } from '../config.ts';
+import type { Handedness, SlingshotHeight } from '../game/levelSchema.ts';
+import type { TwoPlayerState } from '../game/twoPlayer.ts';
+import type { GameRenderState, LevelDefinition, ProgressMap } from '../game/types.ts';
+import type { HandDebugMetrics, HandStatus } from '../input/HandInput.ts';
+import type { CalibrationResult, CalibrationSnapshot } from '../input/calibration.ts';
+import type { EditorTool, LevelEditorController } from './levelEditor.ts';
+import { isLevelUnlocked } from './progressStorage.ts';
+
+export type AppScreen =
+  | 'main-menu'
+  | 'levels'
+  | 'modes'
+  | 'create'
+  | 'settings'
+  | 'playing'
+  | 'pause'
+  | 'calibration'
+  | 'editor';
+
+export interface TutorialProgress {
+  active: boolean;
+  pinched: boolean;
+  pulled: boolean;
+  released: boolean;
+}
+
+export interface UiCallbacks {
+  onPlay(): void;
+  onSelectLevel(level: LevelDefinition): void;
+  onRestart(): void;
+  onNextLevel(): void;
+  onOpenSandbox(): void;
+  onStartTutorial(): void;
+  onStartDaily(): void;
+  onToggleTwoPlayer(): void;
+  onToggleHandedness(): void;
+  onCycleSlingshotHeight(): void;
+  onChangeSensitivity(sensitivity: number): void;
+  onTogglePause(): void;
+  onResumeGame(): void;
+  onGoMainMenu(): void;
+  onOpenCalibration(): void;
+  onCloseCalibration(): void;
+  onResetCalibration(): void;
+  onApplyCalibration(result: CalibrationResult): void;
+  onSaveLastShot(): void;
+  onUseMouse(): void;
+  onUseHand(): void;
+  onToggleDebug(): void;
+  onToggleMute(): void;
+  onToggleSnow(): void;
+  onOpenEditor(): void;
+  onCloseEditor(): void;
+  onEditorChanged(): void;
+  onTestEditorLevel(level: LevelDefinition): void;
+  onSaveCustomLevel(level: LevelDefinition): void;
+}
+
+const STYLE_TEXT = `
+  #ui-layer, #ui-layer * {
+    font-family: ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+  .ps-hud {
+    position: absolute;
+    top: 24px;
+    left: 18px;
+    right: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    pointer-events: none;
+    z-index: 20;
+  }
+  .ps-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    pointer-events: auto;
+    flex-wrap: wrap;
+  }
+  .ps-pill {
+    background: rgba(15, 23, 42, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f8fafc;
+    padding: 10px 18px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    backdrop-filter: blur(16px) saturate(140%);
+    box-shadow: 0 8px 24px rgba(2, 6, 23, 0.35);
+  }
+  .ps-btn {
+    min-width: 68px;
+    min-height: 68px;
+    padding: 14px 22px;
+    border-radius: 16px;
+    background: rgba(30, 41, 59, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #f8fafc;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    pointer-events: auto;
+    backdrop-filter: blur(14px);
+    box-shadow: 0 6px 18px rgba(2, 6, 23, 0.35);
+    transition:
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms ease,
+      background-color 200ms ease,
+      border-color 200ms ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .ps-btn:hover:not(:disabled),
+  .ps-btn.ps-hover-active:not(:disabled) {
+    transform: translateY(-3px) scale(1.02);
+    background: rgba(51, 65, 85, 0.88);
+    border-color: rgba(125, 211, 252, 0.85);
+    box-shadow: 0 12px 28px rgba(56, 189, 248, 0.32);
+  }
+  .ps-btn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.95);
+    transition-duration: 120ms;
+  }
+  .ps-btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+  .ps-btn-primary {
+    background: linear-gradient(135deg, rgba(37, 99, 235, 0.92), rgba(14, 165, 233, 0.92));
+    border-color: rgba(147, 197, 253, 0.75);
+  }
+  .ps-btn-primary:hover:not(:disabled),
+  .ps-btn-primary.ps-hover-active:not(:disabled) {
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.98), rgba(56, 189, 248, 0.98));
+    box-shadow: 0 14px 32px rgba(56, 189, 248, 0.48);
+  }
+  .ps-btn-active {
+    background: rgba(13, 148, 136, 0.82);
+    border-color: rgba(94, 234, 212, 0.8);
+  }
+  .ps-btn-compact {
+    min-width: 48px;
+    min-height: 40px;
+    padding: 6px 11px;
+    border-radius: 12px;
+    font-size: 13px;
+  }
+  .ps-hint {
+    position: absolute;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.76);
+    border: 1px solid rgba(250, 204, 21, 0.55);
+    color: #fef08a;
+    padding: 10px 20px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 700;
+    backdrop-filter: blur(12px);
+    pointer-events: none;
+    z-index: 20;
+  }
+  .ps-modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.54);
+    backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+    z-index: 40;
+    padding: 24px;
+  }
+  .ps-panel {
+    background: rgba(15, 23, 42, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(20px) saturate(150%);
+    border-radius: 24px;
+    padding: 22px 24px;
+    max-width: 860px;
+    width: 100%;
+    max-height: 92vh;
+    overflow-y: auto;
+    color: #f8fafc;
+    box-shadow: 0 24px 64px rgba(2, 6, 23, 0.6);
+    animation: psPanelIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes psPanelIn {
+    from { opacity: 0; transform: translateY(14px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ps-panel { animation: none; }
+    .ps-btn, .ps-level-card { transition: none; }
+  }
+  .ps-panel h1 { margin: 0 0 8px 0; font-size: 36px; letter-spacing: -0.02em; }
+  .ps-panel h2 { margin: 0 0 10px 0; font-size: 24px; }
+  .ps-panel p { margin: 0 0 18px 0; color: #cbd5e1; line-height: 1.5; font-size: 15px; }
+  .ps-menu-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 12px;
+  }
+  .ps-menu-grid-single {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .ps-settings-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 14px 0 20px 0;
+  }
+  .ps-setting-tile {
+    background: rgba(30, 41, 59, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 64px;
+  }
+  .ps-level-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 12px 0 4px 0;
+  }
+  @media (max-width: 720px) {
+    .ps-level-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .ps-level-card {
+    background: rgba(30, 41, 59, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 18px;
+    padding: 10px;
+    min-height: 138px;
+    text-align: left;
+    color: #f8fafc;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition:
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms ease,
+      background-color 200ms ease,
+      border-color 200ms ease;
+  }
+  .ps-level-card:hover:not(:disabled),
+  .ps-level-card.ps-hover-active:not(:disabled) {
+    transform: translateY(-4px) scale(1.02);
+    border-color: rgba(125, 211, 252, 0.85);
+    background: rgba(51, 65, 85, 0.84);
+    box-shadow: 0 14px 30px rgba(56, 189, 248, 0.28);
+  }
+  .ps-level-card:active:not(:disabled) {
+    transform: scale(0.97);
+    transition-duration: 120ms;
+  }
+  .ps-level-card:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+    filter: grayscale(0.5);
+  }
+  .ps-preview-svg {
+    width: 100%;
+    height: 56px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #16213e, #1f2d4d);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: block;
+  }
+  .ps-stars { color: #facc15; font-size: 16px; letter-spacing: 2px; }
+  .ps-editor-bar {
+    position: absolute;
+    bottom: 12px;
+    left: 16px;
+    right: 16px;
+    background: rgba(15, 23, 42, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(16px);
+    border-radius: 18px;
+    padding: 10px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 8px;
+    pointer-events: auto;
+    z-index: 30;
+  }
+  .ps-input, .ps-textarea {
+    background: rgba(2, 6, 23, 0.8);
+    border: 1px solid #475569;
+    color: #f8fafc;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+  .ps-textarea { width: 100%; min-height: 180px; font-family: ui-monospace, monospace; }
+  .ps-error {
+    background: rgba(127, 29, 29, 0.55);
+    border: 1px solid #f87171;
+    color: #fecaca;
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 13px;
+    margin: 10px 0;
+  }
+  .ps-banners {
+    position: absolute;
+    top: 98px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+    z-index: 22;
+  }
+  .ps-warning {
+    background: rgba(120, 53, 15, 0.88);
+    border: 1px solid #fbbf24;
+    color: #fef3c7;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    backdrop-filter: blur(12px);
+  }
+  .ps-info-banner {
+    background: rgba(15, 23, 42, 0.84);
+    border: 1px solid #38bdf8;
+    color: #e0f2fe;
+    padding: 8px 18px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    backdrop-filter: blur(12px);
+  }
+`;
+
+export class AppUi {
+  private readonly root: HTMLElement;
+  private readonly callbacks: UiCallbacks;
+
+  private hudEl!: HTMLElement;
+  private statusTitleEl!: HTMLElement;
+  private scoreEl!: HTMLElement;
+  private targetsEl!: HTMLElement;
+  private twoPlayerEl!: HTMLElement;
+  private pauseBtn!: HTMLButtonElement;
+  private backToEditorBtn!: HTMLButtonElement;
+
+  private bannersEl!: HTMLElement;
+  private hintEl!: HTMLElement;
+  private modalEl!: HTMLElement;
+  private editorBarEl!: HTMLElement;
+  private jsonModalEl!: HTMLElement;
+
+  private screen: AppScreen = 'main-menu';
+  private settingsReturnScreen: 'main-menu' | 'pause' = 'main-menu';
+  private testingFromEditor = false;
+  private dismissedResultForTick = -1;
+
+  constructor(root: HTMLElement, callbacks: UiCallbacks, initialScreen: AppScreen = 'main-menu') {
+    this.root = root;
+    this.callbacks = callbacks;
+    this.screen = initialScreen;
+    this.buildDom();
+  }
+
+  private buildDom(): void {
+    const style = document.createElement('style');
+    style.textContent = STYLE_TEXT;
+    this.root.appendChild(style);
+
+    // Minimal in-game HUD: Level Name, Score, Targets Left, Pause (plus 2P turn pill when active)
+    this.hudEl = document.createElement('div');
+    this.hudEl.className = 'ps-hud';
+    this.hudEl.innerHTML = `
+      <div class="ps-group">
+        <span class="ps-pill" data-testid="hud-level">Pinch Siege</span>
+        <span class="ps-pill" data-testid="hud-score">Score: 0</span>
+        <span class="ps-pill" data-testid="hud-targets">Targets left: 0</span>
+        <span class="ps-pill" data-testid="hud-2p" style="display:none"></span>
+      </div>
+      <div class="ps-group">
+        <button class="ps-btn ps-btn-primary" data-action="back-editor" style="display:none">Back to Editor</button>
+        <button class="ps-btn" data-action="pause" data-testid="pause-toggle">Pause</button>
+      </div>
+    `;
+    this.root.appendChild(this.hudEl);
+
+    this.statusTitleEl = this.hudEl.querySelector('[data-testid="hud-level"]')!;
+    this.scoreEl = this.hudEl.querySelector('[data-testid="hud-score"]')!;
+    this.targetsEl = this.hudEl.querySelector('[data-testid="hud-targets"]')!;
+    this.twoPlayerEl = this.hudEl.querySelector('[data-testid="hud-2p"]')!;
+    this.pauseBtn = this.hudEl.querySelector('[data-action="pause"]')!;
+    this.backToEditorBtn = this.hudEl.querySelector('[data-action="back-editor"]')!;
+
+    this.hudEl.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest('button[data-action]') as HTMLButtonElement | null;
+      if (!btn) return;
+      const action = btn.dataset.action;
+      if (action === 'pause') {
+        this.callbacks.onTogglePause();
+      } else if (action === 'back-editor') {
+        this.testingFromEditor = false;
+        this.screen = 'editor';
+        this.callbacks.onOpenEditor();
+      }
+    });
+
+    this.bannersEl = document.createElement('div');
+    this.bannersEl.className = 'ps-banners';
+    this.root.appendChild(this.bannersEl);
+
+    this.hintEl = document.createElement('div');
+    this.hintEl.className = 'ps-hint';
+    this.hintEl.style.display = 'none';
+    this.root.appendChild(this.hintEl);
+
+    this.modalEl = document.createElement('div');
+    this.modalEl.className = 'ps-modal-backdrop';
+    this.modalEl.style.display = 'none';
+    this.root.appendChild(this.modalEl);
+
+    this.editorBarEl = document.createElement('div');
+    this.editorBarEl.className = 'ps-editor-bar';
+    this.editorBarEl.style.display = 'none';
+    this.root.appendChild(this.editorBarEl);
+
+    this.jsonModalEl = document.createElement('div');
+    this.jsonModalEl.className = 'ps-modal-backdrop';
+    this.jsonModalEl.style.display = 'none';
+    this.root.appendChild(this.jsonModalEl);
+  }
+
+  getScreen(): AppScreen {
+    return this.screen;
+  }
+
+  setScreen(screen: AppScreen): void {
+    this.screen = screen;
+    if (screen !== 'settings') {
+      this.modalEl.dataset.sig = '';
+    }
+  }
+
+  closeOverlays(): void {
+    this.screen = 'playing';
+    this.testingFromEditor = false;
+    this.jsonModalEl.style.display = 'none';
+  }
+
+  isEditorOpen(): boolean {
+    return this.screen === 'editor';
+  }
+
+  isCalibrationOpen(): boolean {
+    return this.screen === 'calibration';
+  }
+
+  isMenuBlockingPlay(): boolean {
+    return (
+      this.screen === 'main-menu' ||
+      this.screen === 'levels' ||
+      this.screen === 'modes' ||
+      this.screen === 'create' ||
+      this.screen === 'settings' ||
+      this.screen === 'pause' ||
+      this.screen === 'calibration'
+    );
+  }
+
+  setTestingFromEditor(testing: boolean): void {
+    this.testingFromEditor = testing;
+    if (testing) {
+      this.screen = 'playing';
+    }
+  }
+
+  update(params: {
+    state: GameRenderState;
+    levels: readonly LevelDefinition[];
+    customLevels: readonly LevelDefinition[];
+    progress: ProgressMap;
+    inputKind: 'pointer' | 'hand' | 'replay';
+    handStatus: HandStatus;
+    handErrorDetail: string | null;
+    handMetrics: HandDebugMetrics | null;
+    showDebug: boolean;
+    muted: boolean;
+    snowEnabled: boolean;
+    handedness: Handedness;
+    slingshotHeight: SlingshotHeight;
+    sensitivity: number;
+    twoPlayer: TwoPlayerState;
+    tutorial: TutorialProgress;
+    calibration: CalibrationSnapshot;
+    hasLastShot: boolean;
+    savingClip: boolean;
+    clipNotice: string | null;
+    fps: number;
+    editor: LevelEditorController;
+  }): void {
+    const {
+      state,
+      inputKind,
+      handStatus,
+      handErrorDetail,
+      handMetrics,
+      showDebug,
+      muted,
+      snowEnabled,
+      handedness,
+      slingshotHeight,
+      sensitivity,
+      twoPlayer,
+      tutorial,
+      calibration,
+      hasLastShot,
+      savingClip,
+      clipNotice,
+    } = params;
+
+    // Show HUD only during active gameplay (or editor/sandbox)
+    const showHud = this.screen === 'playing' || this.screen === 'pause' || this.screen === 'editor';
+    this.hudEl.style.display = showHud ? 'flex' : 'none';
+    this.pauseBtn.style.display = this.screen === 'playing' ? 'inline-flex' : 'none';
+    this.backToEditorBtn.style.display =
+      this.testingFromEditor && this.screen === 'playing' ? 'inline-flex' : 'none';
+
+    this.statusTitleEl.textContent = state.levelName;
+    this.scoreEl.textContent = `Score: ${state.score}`;
+    this.targetsEl.textContent =
+      state.mode === 'sandbox'
+        ? state.sandboxBoxSettled
+          ? 'Box: Settled'
+          : 'Box: Falling'
+        : `Targets left: ${state.targetsLeft}`;
+
+    if (twoPlayer.enabled) {
+      this.twoPlayerEl.style.display = 'inline-block';
+      this.twoPlayerEl.textContent = `P1: ${twoPlayer.scores[0]} | P2: ${twoPlayer.scores[1]} — P${twoPlayer.activePlayer}'s Turn`;
+    } else {
+      this.twoPlayerEl.style.display = 'none';
+    }
+
+    this.renderBanners(handMetrics, tutorial, clipNotice);
+
+    if (state.activeHint && this.screen === 'playing' && state.status === 'playing') {
+      this.hintEl.textContent = state.activeHint;
+      this.hintEl.style.display = 'block';
+    } else {
+      this.hintEl.style.display = 'none';
+    }
+
+    this.editorBarEl.style.display = this.screen === 'editor' ? 'flex' : 'none';
+    if (this.screen === 'editor') {
+      this.renderEditorBar(params.editor);
+    }
+
+    // 1. Hand camera friendly error/loading screen when Hand mode is selected and not ready
+    if (inputKind === 'hand' && handStatus !== 'ready' && handStatus !== 'idle') {
+      this.renderHandStatusModal(handStatus, handErrorDetail, handMetrics?.modelLoadProgress ?? 0);
+      return;
+    }
+
+    // 2. Menu / Modal screens
+    if (this.screen === 'main-menu') {
+      this.renderMainMenu();
+      return;
+    }
+    if (this.screen === 'levels') {
+      this.renderLevelSelectModal(params.levels, params.customLevels, params.progress);
+      return;
+    }
+    if (this.screen === 'modes') {
+      this.renderModesModal(twoPlayer);
+      return;
+    }
+    if (this.screen === 'create') {
+      this.renderCreateModal();
+      return;
+    }
+    if (this.screen === 'settings') {
+      this.renderSettingsModal({
+        inputKind,
+        handedness,
+        slingshotHeight,
+        sensitivity,
+        muted,
+        snowEnabled,
+        showDebug,
+      });
+      return;
+    }
+    if (this.screen === 'calibration') {
+      this.renderCalibrationModal(calibration, handMetrics, inputKind);
+      return;
+    }
+    if (this.screen === 'pause' || (state.paused && this.screen === 'playing')) {
+      this.screen = 'pause';
+      this.renderPauseModal(hasLastShot, savingClip);
+      return;
+    }
+
+    // 3. Win / Lose modal
+    if (
+      state.mode === 'level' &&
+      this.screen === 'playing' &&
+      (state.status === 'won' || state.status === 'lost') &&
+      this.dismissedResultForTick !== state.ticksElapsed
+    ) {
+      this.renderResultModal(state, params.levels, twoPlayer, hasLastShot, savingClip);
+      return;
+    }
+
+    this.modalEl.style.display = 'none';
+    this.modalEl.dataset.sig = '';
+  }
+
+  private renderMainMenu(): void {
+    const sig = 'main-menu';
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'main-menu-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:540px;text-align:center">
+        <h1>Pinch Siege</h1>
+        <p>Hand-tracked slingshot physics. Pinch, pull back, and release—100% locally in your browser.</p>
+        <div class="ps-menu-grid">
+          <button class="ps-btn ps-btn-primary" style="grid-column:1 / -1" data-menu="play" data-testid="menu-play">Play</button>
+          <button class="ps-btn" data-menu="levels" data-testid="menu-levels">Levels</button>
+          <button class="ps-btn" data-menu="modes" data-testid="menu-modes">Modes</button>
+          <button class="ps-btn" data-menu="create" data-testid="menu-create">Create</button>
+          <button class="ps-btn" data-menu="settings" data-testid="menu-settings">Settings</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-menu="play"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onPlay();
+    });
+    this.modalEl.querySelector('[data-menu="levels"]')?.addEventListener('click', () => {
+      this.screen = 'levels';
+    });
+    this.modalEl.querySelector('[data-menu="modes"]')?.addEventListener('click', () => {
+      this.screen = 'modes';
+    });
+    this.modalEl.querySelector('[data-menu="create"]')?.addEventListener('click', () => {
+      this.screen = 'create';
+    });
+    this.modalEl.querySelector('[data-menu="settings"]')?.addEventListener('click', () => {
+      this.settingsReturnScreen = 'main-menu';
+      this.screen = 'settings';
+    });
+  }
+
+  private renderModesModal(twoPlayer: TwoPlayerState): void {
+    const sig = `modes:${twoPlayer.enabled}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'modes-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:480px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h2>Modes</h2>
+          <button class="ps-btn" data-menu="back">Back</button>
+        </div>
+        <div class="ps-menu-grid-single">
+          <button class="ps-btn ps-btn-primary" data-menu="daily" data-testid="menu-daily">Daily Challenge</button>
+          <button class="ps-btn ${twoPlayer.enabled ? 'ps-btn-active' : ''}" data-menu="two-player" data-testid="two-player-toggle">2P Versus: ${twoPlayer.enabled ? 'ON' : 'OFF'}</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
+      this.screen = 'main-menu';
+    });
+    this.modalEl.querySelector('[data-menu="daily"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onStartDaily();
+    });
+    this.modalEl.querySelector('[data-menu="two-player"]')?.addEventListener('click', () => {
+      this.callbacks.onToggleTwoPlayer();
+    });
+  }
+
+  private renderCreateModal(): void {
+    const sig = 'create-modal';
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'create-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:480px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h2>Create</h2>
+          <button class="ps-btn" data-menu="back">Back</button>
+        </div>
+        <div class="ps-menu-grid-single">
+          <button class="ps-btn ps-btn-primary" data-menu="editor" data-testid="menu-editor">Level Editor</button>
+          <button class="ps-btn" data-menu="sandbox" data-testid="menu-sandbox">Box Sandbox</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
+      this.screen = 'main-menu';
+    });
+    this.modalEl.querySelector('[data-menu="editor"]')?.addEventListener('click', () => {
+      this.screen = 'editor';
+      this.callbacks.onOpenEditor();
+    });
+    this.modalEl.querySelector('[data-menu="sandbox"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onOpenSandbox();
+    });
+  }
+
+  private renderSettingsModal(opts: {
+    inputKind: 'pointer' | 'hand' | 'replay';
+    handedness: Handedness;
+    slingshotHeight: SlingshotHeight;
+    sensitivity: number;
+    muted: boolean;
+    snowEnabled: boolean;
+    showDebug: boolean;
+  }): void {
+    const sig = `settings:${opts.inputKind}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${opts.snowEnabled}:${opts.showDebug}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'settings-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:680px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <h2>Settings</h2>
+          <button class="ps-btn" data-menu="back">Back</button>
+        </div>
+        <div class="ps-settings-grid">
+          <button class="ps-btn" data-menu="calibrate">Calibrate Hand</button>
+          <button class="ps-btn" data-menu="handedness" data-testid="handedness-toggle">${opts.handedness === 'left' ? 'Left-Handed' : 'Right-Handed'}</button>
+          <button class="ps-btn" data-menu="toggle-input" data-testid="input-toggle">${opts.inputKind === 'hand' ? 'Switch to Mouse' : 'Use Hand Cam'}</button>
+          <button class="ps-btn" data-menu="slingshot-height" data-testid="slingshot-height-toggle">Height: ${opts.slingshotHeight.charAt(0).toUpperCase()}${opts.slingshotHeight.slice(1)}</button>
+          <button class="ps-btn ${opts.muted ? 'ps-btn-active' : ''}" data-menu="mute" data-testid="mute-toggle">${opts.muted ? 'Sound: Muted' : 'Sound: On'}</button>
+          <button class="ps-btn ${opts.snowEnabled ? 'ps-btn-active' : ''}" data-menu="snow" data-testid="snow-toggle">Snow: ${opts.snowEnabled ? 'ON' : 'OFF'}</button>
+          <button class="ps-btn ${opts.showDebug ? 'ps-btn-active' : ''}" data-menu="debug" data-testid="debug-toggle">Debug (D): ${opts.showDebug ? 'ON' : 'OFF'}</button>
+          <button class="ps-btn" data-menu="tutorial" data-testid="menu-tutorial">Tutorial</button>
+          <div class="ps-setting-tile" style="grid-column:1 / -1">
+            <span style="font-weight:700;font-size:15px">Sensitivity</span>
+            <input type="range" min="${CONFIG.hand.sensitivityMin}" max="${CONFIG.hand.sensitivityMax}" step="${CONFIG.hand.sensitivityStep}" value="${opts.sensitivity.toFixed(1)}" data-testid="sensitivity-slider" style="width:160px;cursor:pointer" />
+            <span data-testid="sensitivity-value" style="font-weight:700;min-width:42px;text-align:right">${opts.sensitivity.toFixed(1)}x</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
+      this.screen = this.settingsReturnScreen;
+    });
+    this.modalEl.querySelector('[data-menu="calibrate"]')?.addEventListener('click', () => {
+      this.screen = 'calibration';
+      this.callbacks.onOpenCalibration();
+    });
+    this.modalEl.querySelector('[data-menu="handedness"]')?.addEventListener('click', () => {
+      this.callbacks.onToggleHandedness();
+    });
+    this.modalEl.querySelector('[data-menu="toggle-input"]')?.addEventListener('click', () => {
+      if (opts.inputKind === 'hand') this.callbacks.onUseMouse();
+      else this.callbacks.onUseHand();
+    });
+    this.modalEl.querySelector('[data-menu="slingshot-height"]')?.addEventListener('click', () => {
+      this.callbacks.onCycleSlingshotHeight();
+    });
+    this.modalEl.querySelector('[data-menu="mute"]')?.addEventListener('click', () => {
+      this.callbacks.onToggleMute();
+    });
+    this.modalEl.querySelector('[data-menu="snow"]')?.addEventListener('click', () => {
+      this.callbacks.onToggleSnow();
+    });
+    this.modalEl.querySelector('[data-menu="debug"]')?.addEventListener('click', () => {
+      this.callbacks.onToggleDebug();
+    });
+    this.modalEl.querySelector('[data-menu="tutorial"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onStartTutorial();
+    });
+
+    const slider = this.modalEl.querySelector<HTMLInputElement>('[data-testid="sensitivity-slider"]');
+    slider?.addEventListener('input', () => {
+      const val = Number(slider.value);
+      if (Number.isFinite(val)) {
+        this.callbacks.onChangeSensitivity(val);
+      }
+    });
+  }
+
+  private renderHandStatusModal(status: HandStatus, detail: string | null, modelProgress = 0): void {
+    const pct = Math.round(Math.max(0, Math.min(1, modelProgress)) * 100);
+    const sig = `hand:${status}:${detail ?? ''}:${status === 'loading' ? pct : 0}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = `hand-status-${status}`;
+    if (this.modalEl.dataset.sig === sig) {
+      return;
+    }
+    this.modalEl.dataset.sig = sig;
+    let title = 'Starting Hand Tracking...';
+    let message = 'Loading local MediaPipe HandLandmarker model and opening webcam...';
+
+    if (status === 'permission_denied') {
+      title = 'Camera Permission Denied';
+      message =
+        'Pinch Siege could not access your webcam because camera permission was denied. Camera frames never leave your device. You can allow camera access in your browser settings or play with your mouse right now.';
+    } else if (status === 'no_camera') {
+      title = 'No Camera Detected';
+      message =
+        'No working webcam was found on this device. You can plug in a camera later or play with your mouse right now.';
+    } else if (status === 'model_failed') {
+      title = 'Hand Model Failed to Load';
+      message =
+        'The local hand tracking model failed to initialize. You can play with your mouse instead.';
+    }
+
+    const progressHtml =
+      status === 'loading'
+        ? `
+        <div style="margin:12px 0 16px 0" data-testid="model-loading-bar">
+          <div style="display:flex;justify-content:space-between;font-size:13px;color:#cbd5e1;margin-bottom:6px">
+            <span>HandLandmarker Model</span>
+            <span>${pct}%</span>
+          </div>
+          <div style="width:100%;height:12px;background:#1e293b;border-radius:999px;overflow:hidden;border:1px solid #334155">
+            <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#38bdf8,#4ade80);transition:width 0.12s linear"></div>
+          </div>
+        </div>`
+        : '';
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:520px">
+        <h2>${title}</h2>
+        <p>${message}</p>
+        ${progressHtml}
+        ${detail ? `<div class="ps-error">${escapeHtml(detail)}</div>` : ''}
+        <div class="ps-group">
+          <button class="ps-btn ps-btn-primary" data-modal="play-mouse">Play with Mouse</button>
+          ${status !== 'loading' ? `<button class="ps-btn" data-modal="retry-hand">Retry Camera</button>` : ''}
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="play-mouse"]')?.addEventListener('click', () => {
+      this.callbacks.onUseMouse();
+    });
+    this.modalEl.querySelector('[data-modal="retry-hand"]')?.addEventListener('click', () => {
+      this.callbacks.onUseHand();
+    });
+  }
+
+  private renderLevelSelectModal(
+    levels: readonly LevelDefinition[],
+    customLevels: readonly LevelDefinition[],
+    progress: ProgressMap,
+  ): void {
+    const sig = `levels:${levels.length}:${customLevels.map((l) => l.id).join(',')}:${JSON.stringify(progress)}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'level-select-modal';
+    if (this.modalEl.dataset.sig === sig) {
+      return;
+    }
+    this.modalEl.dataset.sig = sig;
+
+    const builtInCards = levels.map((lvl, idx) => {
+      const unlocked = isLevelUnlocked(idx, levels, progress);
+      const p = progress[lvl.id];
+      const stars = p?.stars ?? 0;
+      const starIcons = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+      return `
+        <button class="ps-level-card" data-level-id="${escapeHtml(lvl.id)}" ${unlocked ? '' : 'disabled data-locked="true"'}>
+          ${buildLevelPreviewSvg(lvl)}
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8">
+            <span>Level ${idx + 1}</span>
+            <span>${unlocked ? `Best: ${p?.bestScore ?? 0}` : '🔒 Locked'}</span>
+          </div>
+          <div style="font-weight:800;font-size:15px">${escapeHtml(lvl.name)}</div>
+          <div class="ps-stars">${unlocked ? starIcons : '🔒'}</div>
+        </button>
+      `;
+    });
+
+    const customCards = customLevels.map((lvl) => {
+      const p = progress[lvl.id];
+      const stars = p?.stars ?? 0;
+      const starIcons = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+      return `
+        <button class="ps-level-card" data-level-id="${escapeHtml(lvl.id)}">
+          ${buildLevelPreviewSvg(lvl)}
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8">
+            <span>Custom</span>
+            <span>Best: ${p?.bestScore ?? 0}</span>
+          </div>
+          <div style="font-weight:800;font-size:15px">${escapeHtml(lvl.name)}</div>
+          <div class="ps-stars">${starIcons}</div>
+        </button>
+      `;
+    });
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h2>Select Level</h2>
+          <button class="ps-btn" data-modal="close">Back</button>
+        </div>
+        <div class="ps-level-grid">${builtInCards.join('')}${customCards.join('')}</div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="close"]')?.addEventListener('click', () => {
+      this.screen = 'main-menu';
+    });
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-level-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        const id = btn.dataset.levelId;
+        const found = [...levels, ...customLevels].find((l) => l.id === id);
+        if (found) {
+          this.screen = 'playing';
+          this.testingFromEditor = false;
+          this.callbacks.onSelectLevel(found);
+        }
+      });
+    });
+  }
+
+  private renderBanners(
+    handMetrics: HandDebugMetrics | null,
+    tutorial: TutorialProgress,
+    clipNotice: string | null,
+  ): void {
+    const items: string[] = [];
+    if (handMetrics?.status === 'ready') {
+      if (handMetrics.lowLight) {
+        items.push(`<div class="ps-warning" data-testid="warn-low-light">Low light detected — add room lighting for steadier tracking.</div>`);
+      }
+      if (handMetrics.handTooClose) {
+        items.push(`<div class="ps-warning" data-testid="warn-too-close">Hand too close to camera — move back slightly.</div>`);
+      }
+    }
+
+    if (tutorial.active && this.screen === 'playing') {
+      const check = (done: boolean, label: string) => `${done ? '✓' : '○'} ${label}`;
+      items.push(
+        `<div class="ps-info-banner" data-testid="tutorial-banner">Tutorial: ${check(tutorial.pinched, '1. Pinch near pouch')} → ${check(tutorial.pulled, '2. Pull back')} → ${check(tutorial.released, '3. Release to fire!')}</div>`,
+      );
+    }
+
+    if (clipNotice) {
+      items.push(`<div class="ps-info-banner" data-testid="clip-notice">${escapeHtml(clipNotice)}</div>`);
+    }
+
+    const html = items.join('');
+    if (this.bannersEl.dataset.sig !== html) {
+      this.bannersEl.dataset.sig = html;
+      this.bannersEl.innerHTML = html;
+    }
+  }
+
+  private renderPauseModal(hasLastShot: boolean, savingClip: boolean): void {
+    const sig = `pause-modal:${hasLastShot}:${savingClip}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'pause-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:520px;text-align:center">
+        <h2>Game Paused</h2>
+        <p>Hold an open palm for 10 s or hover any button for 1 s to select without a mouse.</p>
+        <div class="ps-menu-grid">
+          <button class="ps-btn ps-btn-primary" style="grid-column:1 / -1" data-modal="resume">Resume</button>
+          <button class="ps-btn" data-modal="restart">Restart</button>
+          <button class="ps-btn" data-modal="levels">Levels</button>
+          <button class="ps-btn" data-modal="settings">Settings</button>
+          <button class="ps-btn" data-modal="save-shot" data-testid="save-shot-btn" ${!hasLastShot || savingClip ? 'disabled' : ''}>${savingClip ? 'Saving...' : 'Save Last Shot'}</button>
+          <button class="ps-btn" style="grid-column:1 / -1" data-modal="main-menu">Main Menu</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="resume"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onResumeGame();
+    });
+    this.modalEl.querySelector('[data-modal="restart"]')?.addEventListener('click', () => {
+      this.screen = 'playing';
+      this.callbacks.onResumeGame();
+      this.callbacks.onRestart();
+    });
+    this.modalEl.querySelector('[data-modal="levels"]')?.addEventListener('click', () => {
+      this.screen = 'levels';
+      this.callbacks.onResumeGame();
+    });
+    this.modalEl.querySelector('[data-modal="settings"]')?.addEventListener('click', () => {
+      this.settingsReturnScreen = 'pause';
+      this.screen = 'settings';
+    });
+    this.modalEl.querySelector('[data-modal="save-shot"]')?.addEventListener('click', () => {
+      this.callbacks.onSaveLastShot();
+    });
+    this.modalEl.querySelector('[data-modal="main-menu"]')?.addEventListener('click', () => {
+      this.screen = 'main-menu';
+      this.callbacks.onGoMainMenu();
+    });
+  }
+
+  private renderCalibrationModal(
+    calibration: CalibrationSnapshot,
+    handMetrics: HandDebugMetrics | null,
+    inputKind: 'pointer' | 'hand' | 'replay',
+  ): void {
+    const ratioStr =
+      handMetrics && Number.isFinite(handMetrics.pinchRatio)
+        ? handMetrics.pinchRatio.toFixed(2)
+        : 'n/a';
+    const sig = `cal:${calibration.completedCycles}:${calibration.phase}:${ratioStr}:${inputKind}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'calibration-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    const promptText =
+      calibration.phase === 'done'
+        ? `Calibration complete! Computed on=${calibration.result?.onThreshold}, off=${calibration.result?.offThreshold}.`
+        : calibration.phase === 'pinch'
+          ? 'Pinch your thumb and index finger together firmly.'
+          : 'Now open your fingers wide.';
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:520px">
+        <h2>Hand Pinch Calibration (${calibration.completedCycles} / ${calibration.targetCycles})</h2>
+        <p>${promptText}</p>
+        <p style="font-size:13px;color:#94a3b8">Live pinch ratio: <strong>${ratioStr}</strong> ${inputKind !== 'hand' ? '(Switch to Hand Cam in Settings for live hand samples)' : ''}</p>
+        <div class="ps-group">
+          ${
+            calibration.result
+              ? `<button class="ps-btn ps-btn-primary" data-modal="apply-cal">Apply Thresholds</button>`
+              : ''
+          }
+          <button class="ps-btn" data-modal="reset-cal">Reset</button>
+          <button class="ps-btn" data-modal="close-cal">Close</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="apply-cal"]')?.addEventListener('click', () => {
+      if (calibration.result) {
+        this.callbacks.onApplyCalibration(calibration.result);
+        this.screen = 'settings';
+      }
+    });
+    this.modalEl.querySelector('[data-modal="reset-cal"]')?.addEventListener('click', () => {
+      this.callbacks.onResetCalibration();
+    });
+    this.modalEl.querySelector('[data-modal="close-cal"]')?.addEventListener('click', () => {
+      this.screen = 'settings';
+      this.callbacks.onCloseCalibration();
+    });
+  }
+
+  private renderResultModal(
+    state: GameRenderState,
+    levels: readonly LevelDefinition[],
+    twoPlayer: TwoPlayerState,
+    hasLastShot: boolean,
+    savingClip: boolean,
+  ): void {
+    const sig = `result:${state.levelId}:${state.status}:${state.score}:${state.stars}:${twoPlayer.enabled}:${twoPlayer.scores.join(',')}:${hasLastShot}:${savingClip}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'result-modal';
+    if (this.modalEl.dataset.sig === sig) {
+      return;
+    }
+    this.modalEl.dataset.sig = sig;
+    const won = state.status === 'won';
+    const stars = won ? state.stars : 0;
+    const starText = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    const hasNext =
+      won &&
+      state.levelId !== null &&
+      levels.findIndex((l) => l.id === state.levelId) >= 0 &&
+      levels.findIndex((l) => l.id === state.levelId) < levels.length - 1;
+
+    const twoPlayerText = twoPlayer.enabled
+      ? `<p style="color:#38bdf8;font-weight:700">2P Match: P1 ${twoPlayer.scores[0]} vs P2 ${twoPlayer.scores[1]}</p>`
+      : '';
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:480px;text-align:center">
+        <h2>${won ? 'Level Cleared!' : 'Out of Projectiles'}</h2>
+        <div class="ps-stars" style="font-size:34px;margin:10px 0">${starText}</div>
+        ${twoPlayerText}
+        <p style="font-size:18px;color:#f8fafc">Score: <strong>${state.score}</strong></p>
+        <div class="ps-menu-grid">
+          ${hasNext ? `<button class="ps-btn ps-btn-primary" style="grid-column:1 / -1" data-modal="next">Next Level</button>` : ''}
+          <button class="ps-btn" data-modal="replay">Replay</button>
+          <button class="ps-btn" data-modal="levels">Levels</button>
+          <button class="ps-btn" data-modal="save-shot" ${!hasLastShot || savingClip ? 'disabled' : ''}>${savingClip ? 'Saving...' : 'Save Last Shot'}</button>
+          <button class="ps-btn" data-modal="main-menu">Main Menu</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="replay"]')?.addEventListener('click', () => {
+      this.dismissedResultForTick = state.ticksElapsed;
+      this.callbacks.onRestart();
+    });
+    this.modalEl.querySelector('[data-modal="next"]')?.addEventListener('click', () => {
+      this.dismissedResultForTick = state.ticksElapsed;
+      this.callbacks.onNextLevel();
+    });
+    this.modalEl.querySelector('[data-modal="levels"]')?.addEventListener('click', () => {
+      this.screen = 'levels';
+    });
+    this.modalEl.querySelector('[data-modal="save-shot"]')?.addEventListener('click', () => {
+      this.callbacks.onSaveLastShot();
+    });
+    this.modalEl.querySelector('[data-modal="main-menu"]')?.addEventListener('click', () => {
+      this.screen = 'main-menu';
+      this.callbacks.onGoMainMenu();
+    });
+  }
+
+  private renderEditorBar(editor: LevelEditorController): void {
+    const tools: Array<{ id: EditorTool; label: string }> = [
+      { id: 'select', label: 'Move/Select' },
+      { id: 'delete', label: 'Delete' },
+      { id: 'wood-pillar', label: '+ Wood Pillar' },
+      { id: 'wood-beam', label: '+ Wood Beam' },
+      { id: 'glass-panel', label: '+ Glass' },
+      { id: 'stone-block', label: '+ Stone' },
+      { id: 'gloop', label: '+ Gloop' },
+      { id: 'tnt', label: '+ TNT' },
+    ];
+
+    const draft = editor.getDraft();
+    const activeTool = editor.getTool();
+    const projKinds: ProjectileKind[] = ['plain', 'splitter', 'dart', 'bomb', 'boomer'];
+
+    const signature = `${activeTool}|${draft.name}|${draft.projectiles.join(',')}`;
+    if (this.editorBarEl.dataset.sig === signature) {
+      return;
+    }
+    this.editorBarEl.dataset.sig = signature;
+
+    const toolButtons = tools
+      .map(
+        (t) =>
+          `<button class="ps-btn ps-btn-compact ${activeTool === t.id ? 'ps-btn-active' : ''}" data-ed-tool="${t.id}">${t.label}</button>`,
+      )
+      .join('');
+
+    const queueBadges = draft.projectiles
+      .map(
+        (p, idx) =>
+          `<button class="ps-btn ps-btn-compact" data-ed-rem-proj="${idx}" title="Click to remove">${p} ×</button>`,
+      )
+      .join('');
+
+    const addProjOptions = projKinds
+      .map((k) => `<option value="${k}">${k}</option>`)
+      .join('');
+
+    this.editorBarEl.innerHTML = `
+      <input class="ps-input" data-ed-name value="${escapeHtml(draft.name)}" placeholder="Level name" style="width:150px" />
+      ${toolButtons}
+      <span style="color:#94a3b8;font-size:12px">Queue:</span>
+      ${queueBadges}
+      <select class="ps-input" data-ed-proj-select>${addProjOptions}</select>
+      <button class="ps-btn ps-btn-compact" data-ed-action="add-proj">+ Shot</button>
+      <button class="ps-btn ps-btn-compact ps-btn-primary" data-ed-action="test">Test</button>
+      <button class="ps-btn ps-btn-compact" data-ed-action="save">Save</button>
+      <button class="ps-btn ps-btn-compact" data-ed-action="export">Export JSON</button>
+      <button class="ps-btn ps-btn-compact" data-ed-action="import">Import JSON</button>
+      <button class="ps-btn ps-btn-compact" data-ed-action="exit">Menu</button>
+    `;
+
+    const nameInput = this.editorBarEl.querySelector<HTMLInputElement>('[data-ed-name]')!;
+    nameInput.addEventListener('input', () => {
+      editor.setLevelName(nameInput.value);
+    });
+
+    this.editorBarEl.querySelectorAll<HTMLButtonElement>('[data-ed-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        editor.setTool(btn.dataset.edTool as EditorTool);
+        this.editorBarEl.dataset.sig = '';
+        this.callbacks.onEditorChanged();
+      });
+    });
+
+    this.editorBarEl.querySelectorAll<HTMLButtonElement>('[data-ed-rem-proj]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        editor.removeProjectile(Number(btn.dataset.edRemProj));
+        this.editorBarEl.dataset.sig = '';
+        this.callbacks.onEditorChanged();
+      });
+    });
+
+    this.editorBarEl.querySelector('[data-ed-action="add-proj"]')?.addEventListener('click', () => {
+      const sel = this.editorBarEl.querySelector<HTMLSelectElement>('[data-ed-proj-select]')!;
+      editor.addProjectile(sel.value as ProjectileKind);
+      this.editorBarEl.dataset.sig = '';
+      this.callbacks.onEditorChanged();
+    });
+
+    this.editorBarEl.querySelector('[data-ed-action="test"]')?.addEventListener('click', () => {
+      const check = editor.validateDraft();
+      if (!check.valid || !check.level) {
+        this.openJsonModal('Cannot Test Level', editor.exportJson(), check.errors, editor);
+        return;
+      }
+      this.setTestingFromEditor(true);
+      this.callbacks.onTestEditorLevel(check.level);
+    });
+
+    this.editorBarEl.querySelector('[data-ed-action="save"]')?.addEventListener('click', () => {
+      const check = editor.validateDraft();
+      if (!check.valid || !check.level) {
+        this.openJsonModal('Validation Errors', editor.exportJson(), check.errors, editor);
+        return;
+      }
+      this.callbacks.onSaveCustomLevel(check.level);
+    });
+
+    this.editorBarEl.querySelector('[data-ed-action="export"]')?.addEventListener('click', () => {
+      this.openJsonModal('Export Level JSON', editor.exportJson(), [], editor);
+    });
+
+    this.editorBarEl.querySelector('[data-ed-action="import"]')?.addEventListener('click', () => {
+      this.openJsonModal('Import Level JSON', editor.exportJson(), [], editor, true);
+    });
+
+    this.editorBarEl.querySelector('[data-ed-action="exit"]')?.addEventListener('click', () => {
+      this.screen = 'main-menu';
+      this.callbacks.onGoMainMenu();
+    });
+  }
+
+  private openJsonModal(
+    title: string,
+    jsonText: string,
+    errors: string[],
+    editor: LevelEditorController,
+    allowImport = false,
+  ): void {
+    this.jsonModalEl.style.display = 'flex';
+    const errHtml =
+      errors.length > 0
+        ? `<div class="ps-error">${errors.map((e) => escapeHtml(e)).join('<br/>')}</div>`
+        : '';
+
+    this.jsonModalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:640px">
+        <h2>${escapeHtml(title)}</h2>
+        ${errHtml}
+        <textarea class="ps-textarea" data-json-text>${escapeHtml(jsonText)}</textarea>
+        <div class="ps-group" style="margin-top:14px">
+          ${allowImport ? `<button class="ps-btn ps-btn-primary" data-json-act="apply">Load JSON</button>` : ''}
+          <button class="ps-btn" data-json-act="copy">Copy</button>
+          <button class="ps-btn" data-json-act="close">Close</button>
+        </div>
+      </div>
+    `;
+
+    const textarea = this.jsonModalEl.querySelector<HTMLTextAreaElement>('[data-json-text]')!;
+    this.jsonModalEl.querySelector('[data-json-act="apply"]')?.addEventListener('click', () => {
+      const res = editor.importJson(textarea.value);
+      if (!res.ok) {
+        this.openJsonModal(title, textarea.value, res.errors, editor, true);
+        return;
+      }
+      this.jsonModalEl.style.display = 'none';
+      this.editorBarEl.dataset.sig = '';
+      this.callbacks.onEditorChanged();
+    });
+
+    this.jsonModalEl.querySelector('[data-json-act="copy"]')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(textarea.value).catch(() => {});
+    });
+
+    this.jsonModalEl.querySelector('[data-json-act="close"]')?.addEventListener('click', () => {
+      this.jsonModalEl.style.display = 'none';
+    });
+  }
+}
+
+function buildLevelPreviewSvg(level: LevelDefinition): string {
+  const groundTopY = CONFIG.physics.groundCenterY - CONFIG.physics.groundHeight / 2;
+  const blocksSvg = level.blocks
+    .map((b) => {
+      const fill =
+        b.material === 'glass' ? '#7dd3fc' : b.material === 'wood' ? '#d97706' : '#94a3b8';
+      return `<rect x="${b.x - b.width / 2}" y="${b.y - b.height / 2}" width="${b.width}" height="${b.height}" fill="${fill}" opacity="0.9"/>`;
+    })
+    .join('');
+
+  const tntsSvg = level.tnts
+    .map((t) => {
+      const s = t.size ?? CONFIG.tnt.size;
+      return `<rect x="${t.x - s / 2}" y="${t.y - s / 2}" width="${s}" height="${s}" fill="#ef4444"/>`;
+    })
+    .join('');
+
+  const gloopsSvg = level.gloops
+    .map(
+      (g) =>
+        `<circle cx="${g.x}" cy="${g.y}" r="${(g.radius ?? CONFIG.gloop.radius) * 1.15}" fill="#a855f7" stroke="#f3e8ff" stroke-width="6"/>`,
+    )
+    .join('');
+
+  const sx = level.slingshot?.x ?? CONFIG.slingshot.anchorX;
+  const sy = level.slingshot?.y ?? CONFIG.slingshot.anchorY;
+
+  return `
+    <svg class="ps-preview-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect x="0" y="${groundTopY}" width="1600" height="${900 - groundTopY}" fill="#1e293b"/>
+      <rect x="0" y="${groundTopY}" width="1600" height="16" fill="#e2e8f0"/>
+      <line x1="${sx}" y1="${groundTopY}" x2="${sx}" y2="${sy}" stroke="#b45309" stroke-width="24" stroke-linecap="round"/>
+      ${blocksSvg}
+      ${tntsSvg}
+      ${gloopsSvg}
+    </svg>
+  `;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
