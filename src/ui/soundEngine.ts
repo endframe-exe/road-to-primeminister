@@ -6,6 +6,7 @@ export class SoundEngine implements GameSoundHooks {
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private silentUnlocked = false;
   private lastCreakMs = 0;
   private lastImpactMs = 0;
   private lastCrunchMs = 0;
@@ -39,10 +40,35 @@ export class SoundEngine implements GameSoundHooks {
     return this.muted;
   }
 
+  isAudioReady(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
+  getContextState(): string {
+    return this.ctx ? this.ctx.state : 'uninitialized';
+  }
+
   unlock(): void {
     const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') {
+    if (!ctx) return;
+
+    const state = ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
       void ctx.resume().catch(() => {});
+    }
+
+    if (!this.silentUnlocked) {
+      this.silentUnlocked = true;
+      try {
+        // Playing a zero-amplitude sample inside a touch/pointer event unlocks WebAudio on iPhone Safari.
+        const silentBuf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch {
+        // Ignore silent unlock failures in mocked/headless contexts.
+      }
     }
   }
 

@@ -27,6 +27,7 @@ export type AppScreen =
   | 'pause'
   | 'calibration'
   | 'noise-calibration'
+  | 'phone-hand-guide'
   | 'editor';
 
 export interface TutorialProgress {
@@ -67,6 +68,8 @@ export interface UiCallbacks {
   onDismissChallengeError(): void;
   onUseMouse(): void;
   onUseHand(): void;
+  onConfirmPhoneHand(): void;
+  onDismissRotatePrompt(): void;
   onToggleDebug(): void;
   onToggleMute(): void;
   onToggleFeature(flag: FeatureFlagKey): void;
@@ -88,9 +91,9 @@ const STYLE_TEXT = `
   }
   .ps-hud {
     position: absolute;
-    top: 24px;
-    left: 18px;
-    right: 18px;
+    top: calc(16px + env(safe-area-inset-top));
+    left: calc(16px + env(safe-area-inset-left));
+    right: calc(16px + env(safe-area-inset-right));
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -171,14 +174,14 @@ const STYLE_TEXT = `
   }
   .ps-btn-compact {
     min-width: 48px;
-    min-height: 40px;
-    padding: 6px 11px;
+    min-height: 48px;
+    padding: 8px 12px;
     border-radius: 12px;
     font-size: 13px;
   }
   .ps-hint {
     position: absolute;
-    bottom: 22px;
+    bottom: calc(20px + env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);
     background: rgba(15, 23, 42, 0.76);
@@ -191,6 +194,8 @@ const STYLE_TEXT = `
     backdrop-filter: blur(12px);
     pointer-events: none;
     z-index: 20;
+    max-width: calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    text-align: center;
   }
   .ps-modal-backdrop {
     position: absolute;
@@ -202,7 +207,7 @@ const STYLE_TEXT = `
     justify-content: center;
     pointer-events: auto;
     z-index: 40;
-    padding: 24px;
+    padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
   }
   .ps-panel {
     background: rgba(15, 23, 42, 0.68);
@@ -212,11 +217,71 @@ const STYLE_TEXT = `
     padding: 22px 24px;
     max-width: 860px;
     width: 100%;
-    max-height: 92vh;
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     color: #f8fafc;
     box-shadow: 0 24px 64px rgba(2, 6, 23, 0.6);
     animation: psPanelIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ps-rotate-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.92);
+    backdrop-filter: blur(16px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+    z-index: 60;
+    padding: calc(20px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
+  }
+  .ps-guide-steps {
+    display: grid;
+    gap: 10px;
+    margin: 12px 0 18px 0;
+    text-align: left;
+  }
+  .ps-guide-step {
+    background: rgba(30, 41, 59, 0.68);
+    border: 1px solid rgba(125, 211, 252, 0.25);
+    border-radius: 14px;
+    padding: 10px 14px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  @media (max-height: 520px) {
+    .ps-hud {
+      top: calc(8px + env(safe-area-inset-top));
+      gap: 8px;
+    }
+    .ps-pill {
+      padding: 6px 12px;
+      font-size: 13px;
+    }
+    .ps-btn {
+      min-width: 48px;
+      min-height: 48px;
+      padding: 10px 14px;
+      font-size: 14px;
+      border-radius: 14px;
+    }
+    .ps-panel {
+      padding: 14px 16px;
+      border-radius: 18px;
+    }
+    .ps-panel h1 { font-size: 24px; }
+    .ps-panel h2 { font-size: 19px; }
+    .ps-panel p { font-size: 13px; margin-bottom: 10px; }
+    .ps-setting-tile {
+      min-height: 48px;
+      padding: 8px 12px;
+    }
+  }
+  .ps-setting-tile input[type="range"] {
+    min-height: 48px;
+    accent-color: #38bdf8;
   }
   @keyframes psPanelIn {
     from { opacity: 0; transform: translateY(14px) scale(0.97); }
@@ -313,9 +378,9 @@ const STYLE_TEXT = `
   .ps-stars { color: #facc15; font-size: 16px; letter-spacing: 2px; }
   .ps-editor-bar {
     position: absolute;
-    bottom: 12px;
-    left: 16px;
-    right: 16px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: calc(14px + env(safe-area-inset-left));
+    right: calc(14px + env(safe-area-inset-right));
     background: rgba(15, 23, 42, 0.82);
     border: 1px solid rgba(255, 255, 255, 0.16);
     backdrop-filter: blur(16px);
@@ -348,7 +413,7 @@ const STYLE_TEXT = `
   }
   .ps-banners {
     position: absolute;
-    top: 98px;
+    top: calc(88px + env(safe-area-inset-top));
     left: 50%;
     transform: translateX(-50%);
     display: flex;
@@ -397,9 +462,11 @@ export class AppUi {
   private modalEl!: HTMLElement;
   private editorBarEl!: HTMLElement;
   private jsonModalEl!: HTMLElement;
+  private rotateEl!: HTMLElement;
 
   private screen: AppScreen = 'main-menu';
   private settingsReturnScreen: 'main-menu' | 'pause' = 'main-menu';
+  private phoneGuideReturnScreen: AppScreen = 'settings';
   private testingFromEditor = false;
   private dismissedResultForTick = -1;
 
@@ -475,6 +542,25 @@ export class AppUi {
     this.jsonModalEl.className = 'ps-modal-backdrop';
     this.jsonModalEl.style.display = 'none';
     this.root.appendChild(this.jsonModalEl);
+
+    this.rotateEl = document.createElement('div');
+    this.rotateEl.className = 'ps-rotate-backdrop';
+    this.rotateEl.dataset.testid = 'rotate-prompt';
+    this.rotateEl.style.display = 'none';
+    this.rotateEl.innerHTML = `
+      <div class="ps-panel" style="max-width:420px;text-align:center">
+        <div style="font-size:44px;line-height:1;margin-bottom:8px" aria-hidden="true">📱↻</div>
+        <h2>Rotate to Landscape</h2>
+        <p>Pinch Siege plays sideways in widescreen so the slingshot and targets both fit comfortably.</p>
+        <button class="ps-btn ps-btn-primary" data-rotate="dismiss" data-testid="dismiss-rotate-prompt">Play Anyway</button>
+      </div>
+    `;
+    this.rotateEl
+      .querySelector('[data-rotate="dismiss"]')
+      ?.addEventListener('click', () => {
+        this.callbacks.onDismissRotatePrompt();
+      });
+    this.root.appendChild(this.rotateEl);
   }
 
   getScreen(): AppScreen {
@@ -515,7 +601,8 @@ export class AppUi {
       this.screen === 'settings' ||
       this.screen === 'pause' ||
       this.screen === 'calibration' ||
-      this.screen === 'noise-calibration'
+      this.screen === 'noise-calibration' ||
+      this.screen === 'phone-hand-guide'
     );
   }
 
@@ -560,6 +647,8 @@ export class AppUi {
     buildShareUrl: string | null;
     fps: number;
     editor: LevelEditorController;
+    isPhone: boolean;
+    showRotatePrompt: boolean;
   }): void {
     const {
       state,
@@ -590,7 +679,11 @@ export class AppUi {
       challengeError,
       canChallenge,
       buildShareUrl,
+      isPhone,
+      showRotatePrompt,
     } = params;
+
+    this.rotateEl.style.display = showRotatePrompt ? 'flex' : 'none';
 
     // Show HUD only during active gameplay (or editor/sandbox)
     const showHud = this.screen === 'playing' || this.screen === 'pause' || this.screen === 'editor';
@@ -661,13 +754,22 @@ export class AppUi {
 
     // 1. Hand camera friendly error/loading screen when Hand mode is selected and not ready
     if (inputKind === 'hand' && handStatus !== 'ready' && handStatus !== 'idle') {
-      this.renderHandStatusModal(handStatus, handErrorDetail, handMetrics?.modelLoadProgress ?? 0);
+      this.renderHandStatusModal(
+        handStatus,
+        handErrorDetail,
+        handMetrics?.modelLoadProgress ?? 0,
+        isPhone,
+      );
       return;
     }
 
     // 2. Menu / Modal screens
+    if (this.screen === 'phone-hand-guide') {
+      this.renderPhoneHandGuideModal();
+      return;
+    }
     if (this.screen === 'main-menu') {
-      this.renderMainMenu();
+      this.renderMainMenu(isPhone, inputKind);
       return;
     }
     if (this.screen === 'levels') {
@@ -691,6 +793,7 @@ export class AppUi {
         muted,
         featureFlags,
         showDebug,
+        isPhone,
       });
       return;
     }
@@ -733,23 +836,37 @@ export class AppUi {
     this.modalEl.dataset.sig = '';
   }
 
-  private renderMainMenu(): void {
-    const sig = 'main-menu';
+  private renderMainMenu(isPhone = false, inputKind: 'pointer' | 'hand' | 'replay' = 'hand'): void {
+    const sig = `main-menu:${isPhone}:${inputKind}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'main-menu-modal';
     if (this.modalEl.dataset.sig === sig) return;
     this.modalEl.dataset.sig = sig;
 
+    const subtitle =
+      isPhone && inputKind === 'pointer'
+        ? 'Touch & pull the slingshot to fire — or opt into front-camera hand tracking.'
+        : 'Hand-tracked slingshot physics. Pinch, pull back, and release—100% locally in your browser.';
+
     this.modalEl.innerHTML = `
       <div class="ps-panel" style="max-width:540px;text-align:center">
         <h1>Pinch Siege</h1>
-        <p>Hand-tracked slingshot physics. Pinch, pull back, and release—100% locally in your browser.</p>
+        <p>${subtitle}</p>
         <div class="ps-menu-grid">
           <button class="ps-btn ps-btn-primary" style="grid-column:1 / -1" data-menu="play" data-testid="menu-play">Play</button>
           <button class="ps-btn" data-menu="levels" data-testid="menu-levels">Levels</button>
           <button class="ps-btn" data-menu="modes" data-testid="menu-modes">Modes</button>
           <button class="ps-btn" data-menu="create" data-testid="menu-create">Create</button>
           <button class="ps-btn" data-menu="settings" data-testid="menu-settings">Settings</button>
+          ${
+            isPhone
+              ? `<button class="ps-btn ${inputKind === 'hand' ? 'ps-btn-active' : ''}" style="grid-column:1 / -1" data-menu="phone-hand" data-testid="menu-phone-hand">${
+                  inputKind === 'hand'
+                    ? 'Switch Back to Touch'
+                    : 'Try Front-Camera Hand Tracking (Opt-in)'
+                }</button>`
+              : ''
+          }
         </div>
       </div>
     `;
@@ -770,6 +887,46 @@ export class AppUi {
     this.modalEl.querySelector('[data-menu="settings"]')?.addEventListener('click', () => {
       this.settingsReturnScreen = 'main-menu';
       this.screen = 'settings';
+    });
+    this.modalEl.querySelector('[data-menu="phone-hand"]')?.addEventListener('click', () => {
+      if (inputKind === 'hand') {
+        this.callbacks.onUseMouse();
+      } else {
+        this.phoneGuideReturnScreen = 'main-menu';
+        this.screen = 'phone-hand-guide';
+      }
+    });
+  }
+
+  private renderPhoneHandGuideModal(): void {
+    const sig = 'phone-hand-guide';
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'phone-hand-guide-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:520px;text-align:center">
+        <h2>Prop Your Phone Up</h2>
+        <p>Hand tracking on phones uses your <strong>front camera</strong> while your hands stay free.</p>
+        <div class="ps-guide-steps">
+          <div class="ps-guide-step"><strong>1. Stand your phone upright</strong> on a desk or shelf in landscape orientation, about 40–60 cm away.</div>
+          <div class="ps-guide-step"><strong>2. Step back slightly</strong> so your shoulders and pinching hand sit comfortably in the front camera view.</div>
+          <div class="ps-guide-step"><strong>3. Private by design:</strong> camera frames are processed on-device and never leave your phone.</div>
+        </div>
+        <div class="ps-group" style="justify-content:center">
+          <button class="ps-btn ps-btn-primary" data-modal="confirm-phone-hand" data-testid="confirm-phone-hand">Start Front Camera</button>
+          <button class="ps-btn" data-modal="cancel-phone-hand" data-testid="cancel-phone-hand">Stay on Touch</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-modal="confirm-phone-hand"]')?.addEventListener('click', () => {
+      this.screen = this.phoneGuideReturnScreen;
+      this.callbacks.onConfirmPhoneHand();
+    });
+    this.modalEl.querySelector('[data-modal="cancel-phone-hand"]')?.addEventListener('click', () => {
+      this.screen = this.phoneGuideReturnScreen;
     });
   }
 
@@ -861,13 +1018,23 @@ export class AppUi {
     muted: boolean;
     featureFlags: FeatureFlags;
     showDebug: boolean;
+    isPhone: boolean;
   }): void {
     const flagSig = FEATURE_FLAG_SPECS.map((s) => `${s.key}=${opts.featureFlags[s.key]}`).join(',');
-    const sig = `settings:${opts.inputKind}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${opts.showDebug}:${flagSig}`;
+    const sig = `settings:${opts.inputKind}:${opts.isPhone}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${opts.showDebug}:${flagSig}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'settings-modal';
     if (this.modalEl.dataset.sig === sig) return;
     this.modalEl.dataset.sig = sig;
+
+    const inputToggleLabel =
+      opts.inputKind === 'hand'
+        ? opts.isPhone
+          ? 'Switch to Touch'
+          : 'Switch to Mouse'
+        : opts.isPhone
+          ? 'Hand Cam (Front)'
+          : 'Use Hand Cam';
 
     const featureButtonsHtml = FEATURE_FLAG_SPECS.map((spec) => {
       const enabled = opts.featureFlags[spec.key];
@@ -884,7 +1051,7 @@ export class AppUi {
           <button class="ps-btn" data-menu="calibrate">Calibrate Hand</button>
           <button class="ps-btn" data-menu="calibrate-noise" data-testid="calibrate-noise-btn">Room Noise Cal</button>
           <button class="ps-btn" data-menu="handedness" data-testid="handedness-toggle">${opts.handedness === 'left' ? 'Left-Handed' : 'Right-Handed'}</button>
-          <button class="ps-btn" data-menu="toggle-input" data-testid="input-toggle">${opts.inputKind === 'hand' ? 'Switch to Mouse' : 'Use Hand Cam'}</button>
+          <button class="ps-btn" data-menu="toggle-input" data-testid="input-toggle">${inputToggleLabel}</button>
           <button class="ps-btn" data-menu="slingshot-height" data-testid="slingshot-height-toggle">Height: ${opts.slingshotHeight.charAt(0).toUpperCase()}${opts.slingshotHeight.slice(1)}</button>
           <button class="ps-btn ${opts.muted ? 'ps-btn-active' : ''}" data-menu="mute" data-testid="mute-toggle">${opts.muted ? 'Sound: Muted' : 'Sound: On'}</button>
           <button class="ps-btn ${opts.showDebug ? 'ps-btn-active' : ''}" data-menu="debug" data-testid="debug-toggle">Debug (D): ${opts.showDebug ? 'ON' : 'OFF'}</button>
@@ -914,8 +1081,14 @@ export class AppUi {
       this.callbacks.onToggleHandedness();
     });
     this.modalEl.querySelector('[data-menu="toggle-input"]')?.addEventListener('click', () => {
-      if (opts.inputKind === 'hand') this.callbacks.onUseMouse();
-      else this.callbacks.onUseHand();
+      if (opts.inputKind === 'hand') {
+        this.callbacks.onUseMouse();
+      } else if (opts.isPhone) {
+        this.phoneGuideReturnScreen = 'settings';
+        this.screen = 'phone-hand-guide';
+      } else {
+        this.callbacks.onUseHand();
+      }
     });
     this.modalEl.querySelector('[data-menu="slingshot-height"]')?.addEventListener('click', () => {
       this.callbacks.onCycleSlingshotHeight();
@@ -946,9 +1119,14 @@ export class AppUi {
     });
   }
 
-  private renderHandStatusModal(status: HandStatus, detail: string | null, modelProgress = 0): void {
+  private renderHandStatusModal(
+    status: HandStatus,
+    detail: string | null,
+    modelProgress = 0,
+    isPhone = false,
+  ): void {
     const pct = Math.round(Math.max(0, Math.min(1, modelProgress)) * 100);
-    const sig = `hand:${status}:${detail ?? ''}:${status === 'loading' ? pct : 0}`;
+    const sig = `hand:${status}:${detail ?? ''}:${status === 'loading' ? pct : 0}:${isPhone}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = `hand-status-${status}`;
     if (this.modalEl.dataset.sig === sig) {
@@ -957,19 +1135,25 @@ export class AppUi {
     this.modalEl.dataset.sig = sig;
     let title = 'Starting Hand Tracking...';
     let message = 'Loading local MediaPipe HandLandmarker model and opening webcam...';
+    const pointerBtnLabel = isPhone ? 'Play with Touch' : 'Play with Mouse';
 
     if (status === 'permission_denied') {
       title = 'Camera Permission Denied';
-      message =
-        'Pinch Siege could not access your webcam because camera permission was denied. Camera frames never leave your device. You can allow camera access in your browser settings or play with your mouse right now.';
+      message = isPhone
+        ? 'Camera access was denied (make sure you opened Pinch Siege over HTTPS, then allow Camera in Safari aA or Android Chrome Site Settings). Camera frames never leave your device, or you can play with Touch right now.'
+        : 'Pinch Siege could not access your webcam because camera permission was denied. Camera frames never leave your device. You can allow camera access in your browser settings or play with your mouse right now.';
     } else if (status === 'no_camera') {
       title = 'No Camera Detected';
+      message = isPhone
+        ? 'No working front camera was detected. You can play right away using Touch.'
+        : 'No working webcam was found on this device. You can plug in a camera later or play with your mouse right now.';
+    } else if (status === 'camera_interrupted') {
+      title = 'Camera Paused or Interrupted';
       message =
-        'No working webcam was found on this device. You can plug in a camera later or play with your mouse right now.';
+        'Your front camera was stopped by a phone call, tab switch, or another app. Tap Resume Camera when ready or keep playing with Touch.';
     } else if (status === 'model_failed') {
       title = 'Hand Model Failed to Load';
-      message =
-        'The local hand tracking model failed to initialize. You can play with your mouse instead.';
+      message = `The local hand tracking model failed to initialize. You can play with ${isPhone ? 'Touch' : 'your mouse'} instead.`;
     }
 
     const progressHtml =
@@ -993,8 +1177,8 @@ export class AppUi {
         ${progressHtml}
         ${detail ? `<div class="ps-error">${escapeHtml(detail)}</div>` : ''}
         <div class="ps-group">
-          <button class="ps-btn ps-btn-primary" data-modal="play-mouse">Play with Mouse</button>
-          ${status !== 'loading' ? `<button class="ps-btn" data-modal="retry-hand">Retry Camera</button>` : ''}
+          <button class="ps-btn ps-btn-primary" data-modal="play-mouse">${pointerBtnLabel}</button>
+          ${status !== 'loading' ? `<button class="ps-btn" data-modal="retry-hand">${status === 'camera_interrupted' ? 'Resume Camera' : 'Retry Camera'}</button>` : ''}
         </div>
       </div>
     `;

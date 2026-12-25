@@ -58,7 +58,35 @@ All tuning numbers and feature flags live in `src/config.ts`:
 - `CONFIG.segmentation`, `CONFIG.face`, `CONFIG.boss`: worker target rates (`12 Hz` seg, `6 Hz` face), reaction delay (`300 ms`), boss phases.
 - `CONFIG.build`, `CONFIG.highlights`, `CONFIG.shout`, `CONFIG.challenge`: budget limits, `1080×1920` compositor constants, `450 ms` shout cooldown + `2.2x` self-ducking, format `v2`.
 - `CONFIG.features`: toggleable in Settings (`winterSnow`, `winterArt`, `frostedHandOverlay`, `screenEffects`, `selfieSegmentation`, `bossFight`, `twoHandPowers`, `highlights`, `shoutDetonate`).
-- **Automatic Adaptive Quality (`AdaptiveQualityGovernor`, 45 fps floor)**: monitors frame interval & active CPU work time and automatically steps `'high' -> 'medium' -> 'low'` if sustained FPS drops below `45 fps`, reducing snowfall density (`100% -> 50% -> 20%`), particles, hand sparkles, and Segmentation/Face worker rates (`12/6 Hz -> 8/4 Hz -> 6/3 Hz`).
+- **Automatic Adaptive Quality (`AdaptiveQualityGovernor`, 45 fps floor)**: monitors frame interval & active CPU work time and automatically steps `'high' -> 'medium' -> 'low'` if sustained FPS drops below `45 fps`, reducing snowfall density (`100% -> 45% -> 15%`), particle burst counts (`100% -> 55% -> 25%`), hand sparkles, hand tracking rate (`30 -> 20 -> 15 Hz`), Segmentation rate (`12 -> 8 -> 4 Hz`), and Face tracking rate (`6 -> 4 -> 2 Hz`). Low-memory devices (`deviceMemory <= 2` or `hardwareConcurrency <= 2`) start capped at `'medium'`.
+
+## Open on Your Phone Over HTTPS
+
+Mobile browsers (`Android Chrome` and `iPhone Safari`) require **HTTPS** for webcam (`getUserMedia`) and microphone permissions on any non-localhost IP address.
+
+### Option A: Same Wi-Fi Local HTTPS Dev Server (Fastest for Testing)
+1. Ensure your phone and development machine are on the same Wi-Fi network.
+2. Run:
+   ```bash
+   npm run dev:https
+   ```
+3. Open the printed **Phone URL** (`https://<your-lan-ip>:5173`) in **Android Chrome** or **iPhone Safari**.
+4. Accept the self-signed local Vite development certificate prompt once:
+   - **Android Chrome**: tap **Advanced -> Proceed to `<ip>` (unsafe)**.
+   - **iPhone Safari**: tap **Show Details -> visit this website -> Visit Website**.
+
+### Option B: Hosted HTTPS or Quick HTTPS Tunnel (No Certificate Prompt)
+- Deploy `npm run build` (`dist/`) to **Vercel** or **Netlify** (pre-configured in [vercel.json](file:///vercel.json) and [netlify.toml](file:///netlify.toml) with `Permissions-Policy: camera=(self)`), **or** run an ephemeral tunnel against `npm run dev` (e.g. `cloudflared tunnel --url http://localhost:5173`).
+
+## Mobile Test Checklist (Android Chrome & iPhone Safari)
+
+Test directly on physical devices before releasing mobile updates:
+1. **Default Touch & Portrait Rotate Prompt**: Open the HTTPS URL on both phones in portrait. Verify Touch plays immediately without requesting camera permission and the **Rotate to Landscape** overlay appears cleanly.
+2. **Landscape Notch Safe Areas & 48 px Targets**: Rotate sideways (including notched iPhones in Safari and Android Chrome gesture bar). Confirm HUD pills, Pause button, modal buttons, and Settings controls sit clear of notches/home bars and respond crisply at >= 48 px.
+3. **First-Tap Audio Unlock**: Mute/unmute check, then tap **Play** and fling a projectile — confirm slingshot creak, launch whoosh, and collision impacts play immediately on Android Chrome and iPhone Safari.
+4. **Opt-In Front Camera & Prop Guide**: Tap **Try Front-Camera Hand Tracking (Opt-in)** or **Settings -> Hand Cam (Front)**. Verify the **Prop Your Phone Up** guide opens first, tapping **Start Front Camera** requests front camera (`facingMode: 'user'`), and denying camera permission shows the friendly HTTPS/settings instructions plus **Play with Touch**.
+5. **Tab Switch, Incoming Call & Recovery**: Switch apps/tabs or accept a short call mid-pull. Verify the slingshot drag cancels cleanly without firing, the game auto-pauses, returning shows Pause, sound re-unlocks on tap, and interrupted camera offers **Resume Camera** / **Play with Touch**.
+6. **Adaptive Quality Tiers on Phone**: Toggle **Debug (`D`)** or check frame rate under heavy Snow + explosions / Shoulders segmentation on a slower phone and confirm `qualityTier` steps down smoothly without freezing input.
 
 ## Measured App Performance (Chromium E2E + Vitest)
 

@@ -58,6 +58,13 @@ import { saveLastShotClip, type LastShotReplay } from './ui/shotClipRecorder.ts'
 import { SoundEngine } from './ui/soundEngine.ts';
 import { UiSnowOverlay } from './ui/uiSnowOverlay.ts';
 import { clientToLogical, computeLetterboxRect, type LetterboxRect } from './ui/viewport.ts';
+import {
+  detectPhoneDevice,
+  isLowMemoryDevice,
+  readEffectiveViewportSize,
+  shouldShowRotatePrompt,
+  tryLockLandscapeOrientation,
+} from './ui/mobileRuntime.ts';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const uiSnowCanvas = document.getElementById('ui-snow-canvas') as HTMLCanvasElement | null;
@@ -92,7 +99,27 @@ if (reducedMotionQuery) {
   });
 }
 
-window.addEventListener('pointerdown', () => soundEngine.unlock(), { passive: true });
+const params = new URLSearchParams(window.location.search);
+const isPhone = detectPhoneDevice({
+  queryForcePhone: params.get('phone') === '1',
+});
+let lowMemoryMode = isLowMemoryDevice() || params.get('lowmem') === '1';
+if (lowMemoryMode) {
+  qualityGovernor.setLowMemoryCap('medium');
+}
+let rotatePromptDismissed = false;
+
+function handleAudioFirstTap(): void {
+  soundEngine.unlock();
+  if (isPhone && ui.getScreen() === 'playing') {
+    tryLockLandscapeOrientation();
+  }
+}
+
+window.addEventListener('touchstart', handleAudioFirstTap, { passive: true });
+window.addEventListener('touchend', handleAudioFirstTap, { passive: true });
+window.addEventListener('pointerdown', handleAudioFirstTap, { passive: true });
+window.addEventListener('click', handleAudioFirstTap, { passive: true });
 window.addEventListener('keydown', () => soundEngine.unlock(), { passive: true });
 
 let progress: ProgressMap = loadProgress();
@@ -140,12 +167,16 @@ let challengeError: string | null = null;
 let challengeShareUrl: string | null = null;
 let buildShareUrl: string | null = null;
 
-let currentRect: LetterboxRect = computeLetterboxRect(window.innerWidth, window.innerHeight);
+let currentRect: LetterboxRect = computeLetterboxRect(
+  readEffectiveViewportSize().width,
+  readEffectiveViewportSize().height,
+);
 
 function applyLetterboxLayout(): void {
+  const vp = readEffectiveViewportSize();
   currentRect = computeLetterboxRect(
-    window.innerWidth,
-    window.innerHeight,
+    vp.width,
+    vp.height,
     CONFIG.display.logicalWidth,
     CONFIG.display.logicalHeight,
   );
@@ -163,6 +194,8 @@ function applyLetterboxLayout(): void {
 
 applyLetterboxLayout();
 window.addEventListener('resize', applyLetterboxLayout);
+window.addEventListener('orientationchange', applyLetterboxLayout);
+window.visualViewport?.addEventListener('resize', applyLetterboxLayout);
 
 const toLogical = (clientX: number, clientY: number) =>
   clientToLogical(clientX, clientY, currentRect, CONFIG.display.logicalWidth, CONFIG.display.logicalHeight);
@@ -189,10 +222,14 @@ function switchToHand(): void {
   }
   handStatus = 'loading';
   handErrorDetail = null;
-  const nextHand = new HandInput(videoEl, (status, detail) => {
-    handStatus = status;
-    handErrorDetail = detail;
-  });
+  const nextHand = new HandInput(
+    videoEl,
+    (status, detail) => {
+      handStatus = status;
+      handErrorDetail = detail;
+    },
+    { isPhone },
+  );
   if (settings.pinchOnThreshold !== undefined && settings.pinchOffThreshold !== undefined) {
     nextHand.setPinchThresholds(settings.pinchOnThreshold, settings.pinchOffThreshold);
   }
@@ -339,7 +376,6 @@ function loadBossPlayable(): void {
   syncSegmentationPipeline();
 }
 
-const params = new URLSearchParams(window.location.search);
 const startDirectlyInPlay =
   params.get('mode') === 'sandbox' ||
   params.get('input') === 'replay' ||
@@ -349,6 +385,9 @@ const ui = new AppUi(
   uiLayer,
   {
     onPlay() {
+      if (isPhone) {
+        tryLockLandscapeOrientation();
+      }
       tutorial.active = false;
       simulation.setPaused(false);
       // Load the first unlocked uncompleted level (or Level 1 if all completed)
@@ -609,6 +648,14 @@ const ui = new AppUi(
     onUseHand() {
       switchToHand();
     },
+    onConfirmPhoneHand() {
+      tryLockLandscapeOrientation();
+      switchToHand();
+    },
+    onDismissRotatePrompt() {
+      rotatePromptDismissed = true;
+      tryLockLandscapeOrientation();
+    },
     onToggleDebug() {
       fpsCounter.toggle();
     },
@@ -758,19 +805,80 @@ if (forceHoverSelect) {
     pointerHoverPos = toLogical(ev.clientX, ev.clientY);
   });
 }
+const forcedInput = params.get('input');
 if (params.get('mode') === 'sandbox') {
   simulation.loadSandbox();
   switchToMouse();
-} else if (params.get('input') === 'mouse') {
+} else if (forcedInput === 'mouse' || forcedInput === 'touch') {
   loadPlayableLevel(BUILTIN_LEVELS[0]!);
   switchToMouse();
-} else if (params.get('input') === 'replay') {
+} else if (forcedInput === 'replay') {
   loadPlayableLevel(BUILTIN_LEVELS[0]!);
   activeInput = new ReplayInput([], true);
+} else if (forcedInput === 'hand') {
+  loadPlayableLevel(BUILTIN_LEVELS[0]!);
+  switchToHand();
+} else if (isPhone) {
+  // Touch is the default on phones; hand tracking is opt-in via the Prop Your Phone Up guide.
+  loadPlayableLevel(BUILTIN_LEVELS[0]!);
+  switchToMouse();
 } else {
   loadPlayableLevel(BUILTIN_LEVELS[0]!);
   switchToHand();
 }
+
+function releaseHeavyTransientBuffers(): void {
+  reactionSampler.clear();
+  highlightCandidate = null;
+  highlightOfferUntilMs = 0;
+  recordingFrames = [];
+}
+
+function handleAppBackgrounded(): void {
+  simulation.cancelAimDrag();
+  if (ui.getScreen() === 'playing' && !simulation.isPaused()) {
+    simulation.setPaused(true);
+    ui.setScreen('pause');
+  }
+  handInput?.setAppHidden(true);
+  segmentationTracker.setAppHidden(true);
+  faceTracker.setAppHidden(true);
+  qualityGovernor.notifyBackgroundTransition();
+  releaseHeavyTransientBuffers();
+}
+
+function handleAppForegrounded(): void {
+  applyLetterboxLayout();
+  lastFrameMs = performance.now();
+  qualityGovernor.notifyBackgroundTransition();
+  handInput?.setAppHidden(false);
+  segmentationTracker.setAppHidden(false);
+  faceTracker.setAppHidden(false);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    handleAppBackgrounded();
+  } else {
+    handleAppForegrounded();
+  }
+});
+window.addEventListener('pagehide', handleAppBackgrounded);
+window.addEventListener('pageshow', handleAppForegrounded);
+window.addEventListener('blur', () => {
+  if (ui.getScreen() === 'playing' && !simulation.isPaused()) {
+    handleAppBackgrounded();
+  }
+});
+window.addEventListener('lowmemory' as keyof WindowEventMap, () => {
+  lowMemoryMode = true;
+  qualityGovernor.forceLowMemoryDrop();
+  releaseHeavyTransientBuffers();
+  if (activeInput.kind !== 'hand') {
+    segmentationTracker.stop();
+    faceTracker.stop();
+  }
+});
 
 if (loadChallengeFromHash(window.location.hash)) {
   ui.setScreen('playing');
@@ -868,6 +976,14 @@ declare global {
       shoutDetonations: number;
       qualityTier: QualityTier;
       qualitySnowScale: number;
+      qualityParticleScale: number;
+      qualityHandTargetFps: number;
+      qualitySegTargetFps: number;
+      isPhone: boolean;
+      showRotatePrompt: boolean;
+      lowMemoryMode: boolean;
+      audioReady: boolean;
+      audioState: string;
       frameTimes: {
         avgMs: number;
         p95Ms: number;
@@ -1222,6 +1338,9 @@ function frame(nowMs: number): void {
 
   const renderStartMs = performance.now();
   const qSettings = qualityGovernor.getSettings();
+  simulation.setParticleScale(qSettings.particleScale);
+  simulation.setSnowQualityScale(qSettings.snowScale);
+  handInput?.setTargetFps(qSettings.handTargetFps);
   segmentationTracker.setTargetFps(qSettings.segmentationTargetFps);
   faceTracker.setTargetFps(qSettings.faceTargetFps);
   renderer.render(state, {
@@ -1260,6 +1379,14 @@ function frame(nowMs: number): void {
     soundEngine.onSnowCrunch(0.35);
   }
   const renderMs = performance.now() - renderStartMs;
+
+  const vpNow = readEffectiveViewportSize();
+  const showRotatePrompt = shouldShowRotatePrompt(
+    vpNow.width,
+    vpNow.height,
+    isPhone,
+    rotatePromptDismissed,
+  );
 
   ui.update({
     state,
@@ -1306,6 +1433,8 @@ function frame(nowMs: number): void {
     buildShareUrl,
     fps,
     editor,
+    isPhone,
+    showRotatePrompt,
   });
 
   const workMs = performance.now() - workStartMs;
@@ -1363,6 +1492,14 @@ function frame(nowMs: number): void {
     shoutDetonations,
     qualityTier: qualityGovernor.getSettings().tier,
     qualitySnowScale: qualityGovernor.getSettings().snowScale,
+    qualityParticleScale: qualityGovernor.getSettings().particleScale,
+    qualityHandTargetFps: qualityGovernor.getSettings().handTargetFps,
+    qualitySegTargetFps: qualityGovernor.getSettings().segmentationTargetFps,
+    isPhone,
+    showRotatePrompt,
+    lowMemoryMode,
+    audioReady: soundEngine.isAudioReady(),
+    audioState: soundEngine.getContextState(),
     frameTimes: latestFrameTimes,
     segmentationMetrics: segMetrics,
     faceMetrics: fMetrics,

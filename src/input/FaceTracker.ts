@@ -33,6 +33,7 @@ export class FaceTracker {
   private status: FaceStatus = 'idle';
   private runningMode: 'worker' | 'main-thread' | 'none' = 'none';
   private active = false;
+  private appHidden = false;
   private startPromise: Promise<void> | null = null;
   private ownStream: MediaStream | null = null;
 
@@ -54,6 +55,10 @@ export class FaceTracker {
 
   setTargetFps(fps: number): void {
     this.targetFps = Math.max(2, Math.min(12, fps));
+  }
+
+  setAppHidden(hidden: boolean): void {
+    this.appHidden = hidden;
   }
 
   async start(): Promise<void> {
@@ -290,7 +295,7 @@ export class FaceTracker {
   }
 
   private tickDetection(): void {
-    if (!this.active || this.status !== 'ready' || this.inFlight) return;
+    if (!this.active || this.appHidden || this.status !== 'ready' || this.inFlight) return;
     if (this.video.readyState < 2 || this.video.videoWidth === 0 || this.video.videoHeight === 0) {
       return;
     }

@@ -53,16 +53,22 @@ export class SnowfallPool {
     dtSeconds: number,
     reducedMotion: boolean,
     onGroundSettle?: (x: number) => void,
+    activeScale = 1,
   ): void {
-    if (reducedMotion || dtSeconds <= 0) {
+    if (reducedMotion || dtSeconds <= 0 || activeScale <= 0) {
       return;
     }
     this.timeSeconds += dtSeconds;
     const w = CONFIG.display.logicalWidth;
     const groundTopY = CONFIG.physics.groundCenterY - CONFIG.physics.groundHeight / 2;
     const baseWind = CONFIG.winter.windSpeed;
+    const activeCount = Math.max(
+      1,
+      Math.min(this.flakes.length, Math.round(this.flakes.length * Math.min(1, activeScale))),
+    );
 
-    for (const f of this.flakes) {
+    for (let i = 0; i < activeCount; i++) {
+      const f = this.flakes[i]!;
       const depthScale = f.layer === 0 ? 0.55 : f.layer === 1 ? 0.85 : 1.18;
       const sway = Math.sin(this.timeSeconds * 1.4 + f.phase) * (10 + f.layer * 7);
       f.x += (baseWind * depthScale + sway) * dtSeconds;

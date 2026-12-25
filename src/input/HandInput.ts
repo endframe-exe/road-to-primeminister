@@ -11,6 +11,7 @@ export type HandStatus =
   | 'ready'
   | 'permission_denied'
   | 'no_camera'
+  | 'camera_interrupted'
   | 'model_failed';
 
 export interface HandDebugMetrics {
@@ -49,12 +50,15 @@ export class HandInput implements InputSource {
   private workerFallbackReason: string | null = null;
 
   private disposed = false;
+  private appHidden = false;
   private inFlight = false;
   private rafOrVfcId: number | null = null;
   private usingVfc = false;
   private lastDispatchedVideoTime = -1;
   private lastDispatchMs = 0;
   private lastMainVideoTimestampMs = -1;
+  private targetFps: number = CONFIG.hand.trackingTargetFps;
+  private readonly isPhone: boolean;
 
   private latestSnapshot: DualHandSnapshot = this.dualTracker.poll(0, false);
 
@@ -73,9 +77,37 @@ export class HandInput implements InputSource {
   constructor(
     video: HTMLVideoElement,
     onStatusChange?: (status: HandStatus, detail: string | null) => void,
+    options?: { isPhone?: boolean },
   ) {
     this.video = video;
     this.onStatusChange = onStatusChange;
+    this.isPhone = Boolean(options?.isPhone);
+  }
+
+  setTargetFps(fps: number): void {
+    this.targetFps = Math.max(8, Math.min(30, Math.round(fps)));
+  }
+
+  getTargetFps(): number {
+    return this.targetFps;
+  }
+
+  setAppHidden(hidden: boolean): void {
+    this.appHidden = hidden;
+    if (!hidden && !this.disposed && this.stream) {
+      const tracks = this.stream.getVideoTracks();
+      const ended = tracks.length > 0 && tracks.every((t) => t.readyState === 'ended');
+      if (ended) {
+        this.setStatus(
+          'camera_interrupted',
+          'Front camera was paused by another app or phone call. Tap Resume Camera or Switch to Touch.',
+        );
+        return;
+      }
+      if (this.video.paused) {
+        void this.video.play().catch(() => {});
+      }
+    }
   }
 
   async start(): Promise<void> {
@@ -275,15 +307,31 @@ export class HandInput implements InputSource {
       return false;
     }
 
+    const idealWidth = this.isPhone ? 640 : 1280;
+    const idealHeight = this.isPhone ? 360 : 720;
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: 'user',
+            width: { ideal: idealWidth },
+            height: { ideal: idealHeight },
+          },
+          audio: false,
+        });
+      } catch (constraintErr) {
+        const name = constraintErr instanceof DOMException ? constraintErr.name : '';
+        if (name === 'OverconstrainedError') {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'user' },
+            audio: false,
+          });
+        } else {
+          throw constraintErr;
+        }
+      }
 
       if (this.disposed) {
         for (const track of stream.getTracks()) {
@@ -293,6 +341,18 @@ export class HandInput implements InputSource {
       }
 
       this.stream = stream;
+      for (const track of stream.getVideoTracks()) {
+        track.addEventListener('ended', () => {
+          if (!this.disposed) {
+            this.setStatus(
+              'camera_interrupted',
+              'Front camera stopped (phone call, background lock, or another app took the camera).',
+            );
+          }
+        });
+      }
+      this.video.playsInline = true;
+      this.video.muted = true;
       this.video.srcObject = stream;
       await this.video.play();
       return true;
@@ -474,7 +534,7 @@ export class HandInput implements InputSource {
   }
 
   private processVideoFrame(): void {
-    if (this.disposed || this.status !== 'ready') {
+    if (this.disposed || this.appHidden || this.status !== 'ready') {
       return;
     }
     if (this.video.readyState < 2 || this.video.videoWidth === 0 || this.video.videoHeight === 0) {
@@ -490,7 +550,7 @@ export class HandInput implements InputSource {
     }
 
     const nowMs = performance.now();
-    const minIntervalMs = 1000 / CONFIG.hand.trackingTargetFps;
+    const minIntervalMs = 1000 / this.targetFps;
     if (nowMs - this.lastDispatchMs < minIntervalMs * 0.85) {
       return;
     }

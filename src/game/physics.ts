@@ -165,6 +165,8 @@ export class GameSimulation {
   private lastCreakPullDist = 0;
   private reducedMotion = false;
   private paused = false;
+  private particleScale = 1;
+  private snowQualityScale = 1;
   private shotsCompleted = 0;
 
   private seed = 1;
@@ -214,6 +216,23 @@ export class GameSimulation {
     this.featureFlags = { ...this.featureFlags, winterSnow: enabled };
   }
 
+  setParticleScale(scale: number): void {
+    this.particleScale = Math.max(0.1, Math.min(1, Number.isFinite(scale) ? scale : 1));
+  }
+
+  setSnowQualityScale(scale: number): void {
+    this.snowQualityScale = Math.max(0.1, Math.min(1, Number.isFinite(scale) ? scale : 1));
+  }
+
+  cancelAimDrag(): void {
+    if (!this.aiming && !this.prevPinching) return;
+    this.aiming = false;
+    this.pouchX = this.anchorX;
+    this.pouchY = this.anchorY;
+    this.aimBuffer = [];
+    this.prevPinching = false;
+  }
+
   isSnowEnabled(): boolean {
     return this.snowEnabled;
   }
@@ -233,7 +252,7 @@ export class GameSimulation {
 
   spawnSnowPuff(x: number, y: number, count: number = CONFIG.winter.puffCountButton): void {
     if (!this.snowEnabled) return;
-    const safeCount = this.reducedMotion ? Math.max(2, Math.ceil(count / 3)) : count;
+    const safeCount = this.scaleBurstCount(count, 2);
     this.particles.spawnBurst('snow', x, y, safeCount, 50, 210);
   }
 
@@ -248,9 +267,14 @@ export class GameSimulation {
     }
 
     const blocks = this.collectBlockSnowTargets();
-    this.snowfall.step(clampedDt, this.reducedMotion, (x) => {
-      this.snowPiles.accumulateGroundAt(x, 0.25);
-    });
+    this.snowfall.step(
+      clampedDt,
+      this.reducedMotion,
+      (x) => {
+        this.snowPiles.accumulateGroundAt(x, 0.25);
+      },
+      this.snowQualityScale,
+    );
     if (!this.reducedMotion) {
       this.snowPiles.accumulateBlocks(blocks, clampedDt);
     }
@@ -1246,11 +1270,9 @@ export class GameSimulation {
   ): void {
     this.explosions.push({ x: cx, y: cy, radius, age: 0, duration: 0.45 });
     if (this.featureFlags.screenEffects) {
-      const sparkCount = this.reducedMotion
-        ? Math.ceil(CONFIG.effects.particleBurstExplosion / 3)
-        : CONFIG.effects.particleBurstExplosion;
+      const sparkCount = this.scaleBurstCount(CONFIG.effects.particleBurstExplosion, 4);
       this.particles.spawnBurst('spark', cx, cy, sparkCount, 120, 460);
-      this.particles.spawnBurst('smoke', cx, cy, Math.ceil(sparkCount / 2), 40, 160);
+      this.particles.spawnBurst('smoke', cx, cy, Math.max(2, Math.ceil(sparkCount / 2)), 40, 160);
     }
     if (this.snowEnabled) {
       this.snowPiles.puffAt(
@@ -2343,7 +2365,7 @@ export class GameSimulation {
     } else if (outcome === 'defeated') {
       this.spawnMaterialParticles('gloop', hitX, hitY);
       this.spawnSnowPuff(hitX, hitY, 16);
-      this.particles.spawnBurst('spark', hitX, hitY, 24, 100, 380);
+      this.particles.spawnBurst('spark', hitX, hitY, this.scaleBurstCount(24, 4), 100, 380);
       this.addShake(16);
       this.soundHooks.onGloopDestroy?.(hitX, hitY);
       this.awardScore(hitX, hitY - 60, 2500, '#facc15');
@@ -2606,6 +2628,11 @@ export class GameSimulation {
     }
   }
 
+  private scaleBurstCount(baseCount: number, minCount = 1): number {
+    const motionFactor = this.reducedMotion ? 1 / 3 : 1;
+    return Math.max(minCount, Math.round(baseCount * motionFactor * this.particleScale));
+  }
+
   private spawnMaterialParticles(kind: ParticleKind, x: number, y: number): void {
     if (!this.featureFlags.screenEffects) return;
     const baseCount =
@@ -2616,7 +2643,7 @@ export class GameSimulation {
           : kind === 'stone'
             ? CONFIG.effects.particleBurstStone
             : CONFIG.effects.particleBurstGloop;
-    const count = this.reducedMotion ? Math.max(3, Math.ceil(baseCount / 3)) : baseCount;
+    const count = this.scaleBurstCount(baseCount, 2);
     this.particles.spawnBurst(kind, x, y, count);
   }
 }

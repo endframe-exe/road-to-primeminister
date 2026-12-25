@@ -36,6 +36,7 @@ export class SegmentationTracker {
   private runningMode: 'worker' | 'main-thread' | 'none' = 'none';
   private workerFallbackReason: string | null = null;
   private active = false;
+  private appHidden = false;
   private startPromise: Promise<void> | null = null;
   private ownStream: MediaStream | null = null;
 
@@ -56,7 +57,11 @@ export class SegmentationTracker {
   }
 
   setTargetFps(fps: number): void {
-    this.targetFps = Math.max(4, Math.min(20, fps));
+    this.targetFps = Math.max(2, Math.min(20, fps));
+  }
+
+  setAppHidden(hidden: boolean): void {
+    this.appHidden = hidden;
   }
 
   async start(): Promise<void> {
@@ -300,7 +305,7 @@ export class SegmentationTracker {
   }
 
   private tickSegmentation(): void {
-    if (!this.active || this.status !== 'ready' || this.inFlight) return;
+    if (!this.active || this.appHidden || this.status !== 'ready' || this.inFlight) return;
     if (this.video.readyState < 2 || this.video.videoWidth === 0 || this.video.videoHeight === 0) {
       return;
     }
