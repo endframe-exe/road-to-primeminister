@@ -1,4 +1,5 @@
 import { CONFIG } from '../config.ts';
+import type { CharacterMood } from './types.ts';
 
 export type BossPhase = 'exposed' | 'shielded' | 'snowballs' | 'defeated';
 export type BossPose = 'idle' | 'duck' | 'lean' | 'stunned';
@@ -29,6 +30,7 @@ export interface BossSnapshot {
   defeatProgress: number;
   snowballsBlocked: number;
   crownTiltRad: number;
+  mood: CharacterMood;
 }
 
 const MISS_TAUNTS = [
@@ -277,6 +279,15 @@ export class KingGloopStateMachine {
   }
 
   getSnapshot(): BossSnapshot {
+    const mood: CharacterMood =
+      this.phase === 'defeated'
+        ? 'defeated'
+        : this.pose === 'duck' || this.pose === 'lean' || this.pose === 'stunned'
+          ? 'scared'
+          : this.speechBubble !== null || this.phase === 'snowballs'
+            ? 'taunt'
+            : 'idle';
+
     return {
       active: true,
       phase: this.phase,
@@ -303,6 +314,7 @@ export class KingGloopStateMachine {
         this.phase === 'defeated'
           ? 0.85 * Math.min(1, this.defeatElapsed / CONFIG.boss.defeatSlowMoDurationSeconds)
           : this.offsetX * 0.004,
+      mood,
     };
   }
 

@@ -16,7 +16,20 @@ import type { CalibrationResult, CalibrationSnapshot } from '../input/calibratio
 import type { NoiseCalibrationResult, NoiseCalibrationSnapshot } from '../input/shoutDetector.ts';
 import type { EditorTool, LevelEditorController } from './levelEditor.ts';
 import { isLevelUnlocked } from './progressStorage.ts';
+import {
+  getChapterBeatForLevel,
+  getPromotionForCompletedLevel,
+  getStoryCatalog,
+  type StoryOffice,
+} from '../data/storyContent.ts';
 import { CardSwapController, CARD_SWAP_CSS } from './cardSwap.ts';
+import {
+  CUTSCENE_CSS,
+  NonBlockingStoryCutscene,
+  playPromotionCeremonyModal,
+  playResultScoreStarsTimeline,
+  playScreenTransitionTimeline,
+} from './cutscenes.ts';
 import type { MotionWidgetController } from './gsapMotion.ts';
 import { LIGHT_BEAM_BUTTON_CSS, bindLightBeamButtons } from './lightBeamButton.ts';
 import { MAGNIFICATION_DOCK_CSS, MagnificationDockController } from './magnificationDock.ts';
@@ -34,6 +47,7 @@ export type AppScreen =
   | 'modes'
   | 'gallery'
   | 'recaps'
+  | 'promotion'
   | 'create'
   | 'settings'
   | 'playing'
@@ -236,7 +250,6 @@ const STYLE_TEXT = `
     -webkit-overflow-scrolling: touch;
     color: #f8fafc;
     box-shadow: 0 24px 64px rgba(2, 6, 23, 0.6);
-    animation: psPanelIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ps-rotate-backdrop {
     position: absolute;
@@ -296,12 +309,7 @@ const STYLE_TEXT = `
     min-height: 48px;
     accent-color: #38bdf8;
   }
-  @keyframes psPanelIn {
-    from { opacity: 0; transform: translateY(14px) scale(0.97); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-  }
   @media (prefers-reduced-motion: reduce) {
-    .ps-panel { animation: none; }
     .ps-btn, .ps-level-card { transition: none; }
   }
   .ps-panel h1 { margin: 0 0 8px 0; font-size: 36px; letter-spacing: -0.02em; }
@@ -468,6 +476,7 @@ const STYLE_TEXT = `
   ${MAGNIFICATION_DOCK_CSS}
   ${TILTED_CARD_CSS}
   ${CARD_SWAP_CSS}
+  ${CUTSCENE_CSS}
 `;
 
 export class AppUi {
@@ -488,6 +497,7 @@ export class AppUi {
   private editorBarEl!: HTMLElement;
   private jsonModalEl!: HTMLElement;
   private rotateEl!: HTMLElement;
+  private storyOverlayEl!: HTMLElement;
 
   private screen: AppScreen = 'main-menu';
   private lastRenderedScreen: AppScreen = 'main-menu';
@@ -496,6 +506,10 @@ export class AppUi {
   private testingFromEditor = false;
   private dismissedResultForTick = -1;
   private motionWidgets: MotionWidgetController[] = [];
+  private activeStoryCutscene: NonBlockingStoryCutscene | null = null;
+  private lastTriggeredBeatKey: string | null = null;
+  private pendingPromotion: { fromOffice: StoryOffice; toOffice: StoryOffice } | null = null;
+  private promotionReturnScreen: AppScreen = 'recaps';
   private recapFrontIndex = 0;
 
   constructor(root: HTMLElement, callbacks: UiCallbacks, initialScreen: AppScreen = 'main-menu') {
@@ -571,6 +585,11 @@ export class AppUi {
     this.jsonModalEl.style.display = 'none';
     this.root.appendChild(this.jsonModalEl);
 
+    this.storyOverlayEl = document.createElement('div');
+    this.storyOverlayEl.className = 'ps-story-overlay';
+    this.storyOverlayEl.style.display = 'none';
+    this.root.appendChild(this.storyOverlayEl);
+
     this.rotateEl = document.createElement('div');
     this.rotateEl.className = 'ps-rotate-backdrop';
     this.rotateEl.dataset.testid = 'rotate-prompt';
@@ -601,8 +620,27 @@ export class AppUi {
     }
   }
 
+  private dismissStoryCutscene(): void {
+    if (this.activeStoryCutscene) {
+      this.activeStoryCutscene.destroy();
+      this.activeStoryCutscene = null;
+    }
+  }
+
+  skipActiveCutscene(): boolean {
+    if (this.activeStoryCutscene) {
+      this.activeStoryCutscene.skip();
+      return true;
+    }
+    return false;
+  }
+
   getActiveMotionWidgetCount(): number {
     return this.motionWidgets.length;
+  }
+
+  isStoryCutsceneVisible(): boolean {
+    return this.activeStoryCutscene !== null;
   }
 
   updateMotionCursor(clientX: number | null, clientY: number | null, isHandCursor = false): void {
@@ -647,6 +685,7 @@ export class AppUi {
       this.screen === 'modes' ||
       this.screen === 'gallery' ||
       this.screen === 'recaps' ||
+      this.screen === 'promotion' ||
       this.screen === 'create' ||
       this.screen === 'settings' ||
       this.screen === 'pause' ||
@@ -833,22 +872,32 @@ export class AppUi {
       return;
     }
     if (this.screen === 'modes') {
+      this.dismissStoryCutscene();
       this.renderModesModal(twoPlayer, featureFlags.bossFight);
       return;
     }
     if (this.screen === 'gallery') {
+      this.dismissStoryCutscene();
       this.renderGalleryModal(isPhone);
       return;
     }
     if (this.screen === 'recaps') {
+      this.dismissStoryCutscene();
       this.renderRecapsModal(params.levels);
       return;
     }
+    if (this.screen === 'promotion' && this.pendingPromotion) {
+      this.dismissStoryCutscene();
+      this.renderPromotionModal();
+      return;
+    }
     if (this.screen === 'create') {
+      this.dismissStoryCutscene();
       this.renderCreateModal();
       return;
     }
     if (this.screen === 'settings') {
+      this.dismissStoryCutscene();
       this.renderSettingsModal({
         inputKind,
         handedness,
@@ -862,14 +911,17 @@ export class AppUi {
       return;
     }
     if (this.screen === 'calibration') {
+      this.dismissStoryCutscene();
       this.renderCalibrationModal(calibration, handMetrics, inputKind);
       return;
     }
     if (this.screen === 'noise-calibration') {
+      this.dismissStoryCutscene();
       this.renderNoiseCalibrationModal(noiseCalibration, micStatus, micErrorDetail, shoutThreshold);
       return;
     }
     if (this.screen === 'pause' || (state.paused && this.screen === 'playing')) {
+      this.dismissStoryCutscene();
       this.screen = 'pause';
       this.renderPauseModal(hasLastShot, hasHighlight, savingClip);
       return;
@@ -882,6 +934,7 @@ export class AppUi {
       (state.status === 'won' || state.status === 'lost') &&
       this.dismissedResultForTick !== state.ticksElapsed
     ) {
+      this.dismissStoryCutscene();
       this.renderResultModal(
         state,
         params.levels,
@@ -899,6 +952,33 @@ export class AppUi {
     this.cleanupMotionWidgets();
     this.modalEl.style.display = 'none';
     this.modalEl.dataset.sig = '';
+
+    // 4. Non-blocking story cutscene (chapter title card -> villain entrance -> dialogue)
+    const beatLookupId = state.mode === 'boss' ? 'boss-king-gloop' : state.levelId;
+    if (
+      this.screen === 'playing' &&
+      state.status === 'playing' &&
+      !state.paused &&
+      (state.mode === 'level' || state.mode === 'boss') &&
+      state.ticksElapsed < 90 &&
+      beatLookupId &&
+      beatLookupId !== this.lastTriggeredBeatKey
+    ) {
+      const beat = getChapterBeatForLevel(beatLookupId);
+      if (beat) {
+        this.lastTriggeredBeatKey = beatLookupId;
+        this.dismissStoryCutscene();
+        this.activeStoryCutscene = new NonBlockingStoryCutscene(
+          this.storyOverlayEl,
+          beat,
+          () => {
+            this.activeStoryCutscene = null;
+          },
+        );
+      }
+    } else if (this.screen !== 'playing' || state.status !== 'playing') {
+      this.dismissStoryCutscene();
+    }
   }
 
   private renderMainMenu(isPhone = false, inputKind: 'pointer' | 'hand' | 'replay' = 'hand'): void {
@@ -1020,6 +1100,7 @@ export class AppUi {
       }
     });
 
+    this.motionWidgets.push(playScreenTransitionTimeline(this.modalEl));
     this.motionWidgets.push(bindLightBeamButtons(this.modalEl));
     const dockEl = this.modalEl.querySelector<HTMLElement>('[data-testid="main-menu-dock"]');
     if (dockEl) {
@@ -1422,6 +1503,7 @@ export class AppUi {
         }),
       );
     }
+    this.motionWidgets.push(playScreenTransitionTimeline(this.modalEl));
   }
 
   private renderGalleryModal(isPhone = false): void {
@@ -1475,6 +1557,7 @@ export class AppUi {
         }),
       );
     }
+    this.motionWidgets.push(playScreenTransitionTimeline(this.modalEl));
   }
 
   private renderRecapsModal(levels: readonly LevelDefinition[]): void {
@@ -1514,6 +1597,7 @@ export class AppUi {
         <div class="ps-group" style="justify-content:center">
           <button class="ps-btn" data-recap="next" data-testid="recap-next">Next Recap →</button>
           <button class="ps-btn ps-btn-primary" data-recap="play-chapter" data-testid="recap-play-chapter">Play Chapter →</button>
+          <button class="ps-btn" data-recap="preview-promotion" data-testid="preview-promotion-btn">Promotion Ceremony</button>
         </div>
       </div>
     `;
@@ -1535,6 +1619,7 @@ export class AppUi {
       });
       this.motionWidgets.push(swapCtrl);
     }
+    this.motionWidgets.push(playScreenTransitionTimeline(this.modalEl));
 
     this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
       this.cleanupMotionWidgets();
@@ -1548,10 +1633,41 @@ export class AppUi {
       const found = levels.find((l) => l.id === spec.levelId) ?? levels[0];
       if (found) {
         this.cleanupMotionWidgets();
+        this.lastTriggeredBeatKey = null;
         this.screen = 'playing';
         this.callbacks.onSelectLevel(found);
       }
     });
+    this.modalEl.querySelector('[data-recap="preview-promotion"]')?.addEventListener('click', () => {
+      const offices = getStoryCatalog().offices;
+      const idx = Math.min(offices.length - 1, Math.max(1, this.recapFrontIndex + 1));
+      this.pendingPromotion = {
+        fromOffice: offices[idx - 1]!,
+        toOffice: offices[idx]!,
+      };
+      this.promotionReturnScreen = 'recaps';
+      this.cleanupMotionWidgets();
+      this.screen = 'promotion';
+    });
+  }
+
+  private renderPromotionModal(): void {
+    const promo = this.pendingPromotion;
+    if (!promo) return;
+    const sig = `promotion:${promo.fromOffice.id}:${promo.toOffice.id}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'promotion-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+    this.cleanupMotionWidgets();
+
+    this.motionWidgets.push(
+      playPromotionCeremonyModal(this.modalEl, promo, () => {
+        this.pendingPromotion = null;
+        this.screen = this.promotionReturnScreen;
+        this.cleanupMotionWidgets();
+      }),
+    );
   }
 
   private renderBanners(
@@ -1666,6 +1782,7 @@ export class AppUi {
       this.screen = 'main-menu';
       this.callbacks.onGoMainMenu();
     });
+    this.motionWidgets.push(playScreenTransitionTimeline(this.modalEl));
   }
 
   private renderCalibrationModal(
@@ -1896,9 +2013,10 @@ export class AppUi {
       return;
     }
     this.modalEl.dataset.sig = sig;
+    this.cleanupMotionWidgets();
     const won = state.status === 'won';
     const stars = won ? state.stars : 0;
-    const starText = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    const earnedPromotion = won ? getPromotionForCompletedLevel(state.levelId) : null;
     const activeList = state.mode === 'shoulders' ? SHOULDERS_LEVELS : levels;
     const hasNext =
       won &&
@@ -1933,12 +2051,17 @@ export class AppUi {
     this.modalEl.innerHTML = `
       <div class="ps-panel" style="max-width:500px;text-align:center">
         <h2>${won ? 'Level Cleared!' : 'Out of Projectiles'}</h2>
-        <div class="ps-stars" style="font-size:34px;margin:10px 0">${starText}</div>
+        <div class="ps-stars" style="font-size:34px;margin:10px 0" data-testid="result-stars">
+          <span class="ps-result-star" data-result-star="0">${stars >= 1 ? '★' : '☆'}</span>
+          <span class="ps-result-star" data-result-star="1">${stars >= 2 ? '★' : '☆'}</span>
+          <span class="ps-result-star" data-result-star="2">${stars >= 3 ? '★' : '☆'}</span>
+        </div>
         ${twoPlayerText}
         ${challengeComparisonHtml}
-        <p style="font-size:18px;color:#f8fafc">Score: <strong>${state.score}</strong></p>
+        <p style="font-size:18px;color:#f8fafc">Score: <strong data-testid="result-score-value">${state.score}</strong> <button class="ps-btn ps-btn-compact" style="margin-left:8px;vertical-align:middle" data-testid="result-skip-anim">Skip Anim</button></p>
         <div class="ps-menu-grid">
-          ${hasNext ? `<button class="ps-btn ps-btn-primary" style="grid-column:1 / -1" data-modal="next">Next Level</button>` : ''}
+          ${earnedPromotion ? `<button class="ps-btn ps-btn-primary" style="grid-column:1 / -1" data-modal="promotion" data-testid="claim-promotion-btn">Claim Promotion: ${escapeHtml(earnedPromotion.toOffice.title)} →</button>` : ''}
+          ${hasNext ? `<button class="ps-btn ${earnedPromotion ? '' : 'ps-btn-primary'}" style="grid-column:1 / -1" data-modal="next">Next Level</button>` : ''}
           ${canChallenge ? `<button class="ps-btn" style="grid-column:1 / -1;border-color:rgba(125,211,252,0.55)" data-modal="challenge" data-testid="challenge-friend-btn">Challenge a Friend</button>` : ''}
           ${hasHighlight ? `<button class="ps-btn" style="grid-column:1 / -1;border-color:rgba(250,204,21,0.55)" data-modal="save-highlight" data-testid="save-highlight-modal-btn" ${savingClip ? 'disabled' : ''}>${savingClip ? 'Saving...' : 'Save highlight (1080×1920)'}</button>` : ''}
           <button class="ps-btn" data-modal="replay">Replay</button>
@@ -1949,6 +2072,17 @@ export class AppUi {
         ${shareBoxHtml}
       </div>
     `;
+
+    this.motionWidgets.push(playScreenTransitionTimeline(this.modalEl));
+    this.motionWidgets.push(playResultScoreStarsTimeline(this.modalEl, state.score, stars));
+
+    this.modalEl.querySelector('[data-modal="promotion"]')?.addEventListener('click', () => {
+      if (!earnedPromotion) return;
+      this.pendingPromotion = earnedPromotion;
+      this.promotionReturnScreen = hasNext ? 'levels' : 'main-menu';
+      this.cleanupMotionWidgets();
+      this.screen = 'promotion';
+    });
 
     this.modalEl.querySelector('[data-modal="challenge"]')?.addEventListener('click', () => {
       this.callbacks.onCreateChallengeLink();
@@ -1974,6 +2108,7 @@ export class AppUi {
       this.screen = 'main-menu';
       this.callbacks.onGoMainMenu();
     });
+    this.motionWidgets.push(playScreenTransitionTimeline(this.modalEl));
   }
 
   private renderEditorBar(editor: LevelEditorController): void {

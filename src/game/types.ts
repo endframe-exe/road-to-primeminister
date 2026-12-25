@@ -190,6 +190,8 @@ export interface GhostRenderState {
   trailPoints: readonly TrajectoryPoint[];
 }
 
+export type CharacterMood = 'idle' | 'scared' | 'taunt' | 'defeated';
+
 export interface RenderBodySnapshot {
   id: string;
   kind: EntityKind;
@@ -208,6 +210,7 @@ export interface RenderBodySnapshot {
   vy?: number;
   squash?: number;
   snowDepth?: number;
+  mood?: CharacterMood;
 }
 
 export interface GameRenderState {
@@ -246,6 +249,12 @@ export interface GameRenderState {
   ghost?: GhostRenderState;
   lastShotSummary?: ShotHighlightSummary;
   build?: BuildModeRenderState;
+  defeatedGloops?: ReadonlyArray<{ x: number; y: number; radius: number; age: number; duration: number }>;
+  characterMoodSummary?: {
+    gloop: CharacterMood;
+    boss: CharacterMood;
+    projectile: CharacterMood;
+  };
 }
 
 export interface GameSoundHooks {

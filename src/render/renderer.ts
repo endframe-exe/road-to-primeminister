@@ -1,6 +1,7 @@
 import { CONFIG, type ProjectileKind } from '../config.ts';
 import type { BossSnapshot } from '../game/bossStateMachine.ts';
 import type {
+  CharacterMood,
   GameRenderState,
   GhostRenderState,
   PowerCooldownState,
@@ -195,6 +196,25 @@ export class Renderer {
       ctx.fillStyle = popup.color;
       ctx.fillText(popup.text, popup.x, y);
       ctx.restore();
+    }
+
+    if (state.defeatedGloops && state.defeatedGloops.length > 0) {
+      for (const fl of state.defeatedGloops) {
+        const p = Math.min(1, fl.age / fl.duration);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - p);
+        ctx.translate(fl.x, fl.y - p * 22);
+        ctx.scale(1 + p * 0.28, Math.max(0.45, 1 - p * 0.45));
+        ctx.beginPath();
+        ctx.arc(0, 0, fl.radius, 0, Math.PI * 2);
+        ctx.fillStyle = '#a855f7';
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#f3e8ff';
+        ctx.stroke();
+        this.drawMoodExpression(ctx, fl.radius, 'defeated');
+        ctx.restore();
+      }
     }
 
     ctx.restore();
@@ -1158,25 +1178,8 @@ export class Renderer {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
       ctx.fill();
 
-      // Cute eyes
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(-r * 0.28, -r * 0.08, r * 0.19, 0, Math.PI * 2);
-      ctx.arc(r * 0.28, -r * 0.08, r * 0.19, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.arc(-r * 0.26, -r * 0.06, r * 0.09, 0, Math.PI * 2);
-      ctx.arc(r * 0.26, -r * 0.06, r * 0.09, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Smile
-      ctx.beginPath();
-      ctx.arc(0, r * 0.14, r * 0.24, 0.15 * Math.PI, 0.85 * Math.PI);
-      ctx.strokeStyle = '#f3e8ff';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      // Live mood expression (idle, scared, taunt, defeated) driven by game events
+      this.drawMoodExpression(ctx, r, body.mood ?? 'idle');
       ctx.restore();
       return;
     }
@@ -1213,9 +1216,113 @@ export class Renderer {
       ctx.rotate(velAngle);
       ctx.scale(1 + stretch - squash * 0.45, Math.max(0.68, 1 - stretch * 0.5 + squash * 0.45));
       ctx.rotate(body.angle - velAngle);
-      this.drawProjectileIcon(ctx, body.projectileKind, 0, 0, r, 0, body.fuseRemaining);
+      this.drawProjectileIcon(
+        ctx,
+        body.projectileKind,
+        0,
+        0,
+        r,
+        0,
+        body.fuseRemaining,
+        body.mood ?? 'idle',
+      );
       ctx.restore();
     }
+  }
+
+  private drawMoodExpression(
+    ctx: CanvasRenderingContext2D,
+    r: number,
+    mood: CharacterMood,
+  ): void {
+    const eyeY = -r * 0.08;
+    const eyeOffsetX = r * 0.28;
+
+    if (mood === 'defeated') {
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      const s = r * 0.13;
+      ctx.beginPath();
+      ctx.moveTo(-eyeOffsetX - s, eyeY - s);
+      ctx.lineTo(-eyeOffsetX + s, eyeY + s);
+      ctx.moveTo(-eyeOffsetX + s, eyeY - s);
+      ctx.lineTo(-eyeOffsetX - s, eyeY + s);
+      ctx.moveTo(eyeOffsetX - s, eyeY - s);
+      ctx.lineTo(eyeOffsetX + s, eyeY + s);
+      ctx.moveTo(eyeOffsetX + s, eyeY - s);
+      ctx.lineTo(eyeOffsetX - s, eyeY + s);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.22, r * 0.26);
+      ctx.quadraticCurveTo(-r * 0.08, r * 0.14, 0, r * 0.26);
+      ctx.quadraticCurveTo(r * 0.08, r * 0.36, r * 0.22, r * 0.24);
+      ctx.strokeStyle = '#f3e8ff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      return;
+    }
+
+    const eyeRadius = mood === 'scared' ? r * 0.23 : r * 0.19;
+    const pupilRadius = mood === 'scared' ? r * 0.07 : r * 0.095;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-eyeOffsetX, eyeY, eyeRadius, 0, Math.PI * 2);
+    ctx.arc(eyeOffsetX, eyeY, eyeRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(-eyeOffsetX + (mood === 'taunt' ? r * 0.03 : 0), eyeY + (mood === 'scared' ? 0 : r * 0.02), pupilRadius, 0, Math.PI * 2);
+    ctx.arc(eyeOffsetX + (mood === 'taunt' ? r * 0.03 : 0), eyeY + (mood === 'scared' ? 0 : r * 0.02), pupilRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (mood === 'scared') {
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-eyeOffsetX - r * 0.14, eyeY - r * 0.26);
+      ctx.lineTo(-eyeOffsetX + r * 0.1, eyeY - r * 0.36);
+      ctx.moveTo(eyeOffsetX + r * 0.14, eyeY - r * 0.26);
+      ctx.lineTo(eyeOffsetX - r * 0.1, eyeY - r * 0.36);
+      ctx.stroke();
+
+      ctx.fillStyle = '#1e1b4b';
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.26, r * 0.14, r * 0.19, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.arc(r * 0.62, -r * 0.28, r * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (mood === 'taunt') {
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-eyeOffsetX - r * 0.14, eyeY - r * 0.28);
+      ctx.lineTo(-eyeOffsetX + r * 0.14, eyeY - r * 0.18);
+      ctx.moveTo(eyeOffsetX + r * 0.14, eyeY - r * 0.28);
+      ctx.lineTo(eyeOffsetX - r * 0.14, eyeY - r * 0.18);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, r * 0.12, r * 0.26, 0.08 * Math.PI, 0.88 * Math.PI);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2.3;
+      ctx.stroke();
+      return;
+    }
+
+    ctx.beginPath();
+    ctx.arc(0, r * 0.14, r * 0.24, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.strokeStyle = '#f3e8ff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
   }
 
   private drawProjectileIcon(
@@ -1226,6 +1333,7 @@ export class Renderer {
     r: number,
     angle: number,
     fuseRemaining?: number,
+    mood: CharacterMood = 'idle',
   ): void {
     const spec = CONFIG.projectiles[kind];
     ctx.save();
@@ -1291,6 +1399,9 @@ export class Renderer {
         ctx.arc(0, -r - 5, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+    if (mood !== 'idle') {
+      this.drawMoodExpression(ctx, r * 0.72, mood);
     }
     ctx.restore();
   }

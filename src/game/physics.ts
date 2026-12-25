@@ -23,6 +23,7 @@ import { SnowPileSystem, SnowfallPool, type BlockSnowTarget } from './winter.ts'
 import type {
   BodyMeta,
   ChallengeShotRecord,
+  CharacterMood,
   ExplosionEffect,
   FloatingPopup,
   GameMode,
@@ -176,6 +177,15 @@ export class GameSimulation {
   private shotStartScore = 0;
   private lastShotSummary: { shotIndex: number; destroyedCount: number; scoreDelta: number } | null =
     null;
+  private tauntTicksRemaining = 0;
+  private shotDamagedGloop = false;
+  private defeatedGloopFlashes: Array<{
+    x: number;
+    y: number;
+    radius: number;
+    age: number;
+    duration: number;
+  }> = [];
   private recordedShots: ChallengeShotRecord[] = [];
   private activeRecordedShotIdx = -1;
   private ghostTargetScore: number | null = null;
@@ -548,6 +558,9 @@ export class GameSimulation {
     this.shotDestroyedCount = 0;
     this.shotStartScore = 0;
     this.lastShotSummary = null;
+    this.tauntTicksRemaining = 0;
+    this.shotDamagedGloop = false;
+    this.defeatedGloopFlashes = [];
     this.recordedShots = [];
     this.activeRecordedShotIdx = -1;
     this.ghostTargetScore = null;
@@ -1229,6 +1242,18 @@ export class GameSimulation {
       this.shotDestroyedCount += 1;
     }
 
+    if (meta.kind === 'gloop') {
+      this.shotDamagedGloop = true;
+      this.tauntTicksRemaining = 0;
+      this.defeatedGloopFlashes.push({
+        x: body.position.x,
+        y: body.position.y,
+        radius: meta.radius ?? CONFIG.gloop.radius,
+        age: 0,
+        duration: 0.55,
+      });
+    }
+
     if (meta.scoreValue > 0) {
       this.awardScore(body.position.x, body.position.y, meta.scoreValue, meta.kind === 'gloop' ? '#e879f9' : '#fde047');
     }
@@ -1350,6 +1375,12 @@ export class GameSimulation {
     this.explosions = this.explosions
       .map((e) => ({ ...e, age: e.age + fixedDt }))
       .filter((e) => e.age < e.duration);
+    this.defeatedGloopFlashes = this.defeatedGloopFlashes
+      .map((fl) => ({ ...fl, age: fl.age + fixedDt }))
+      .filter((fl) => fl.age < fl.duration);
+    if (this.tauntTicksRemaining > 0) {
+      this.tauntTicksRemaining -= 1;
+    }
 
       if (this.mode === 'sandbox' && this.sandboxBox) {
       const groundTopY = CONFIG.physics.groundCenterY - CONFIG.physics.groundHeight / 2;
@@ -1565,6 +1596,10 @@ export class GameSimulation {
         if (this.mode === 'boss' && !this.currentShotHitBoss) {
           this.bossMachine.onShotMissed();
         }
+        if (this.countTargetsLeft() > 0 && !this.shotDamagedGloop) {
+          this.tauntTicksRemaining = 90;
+        }
+        this.shotDamagedGloop = false;
         if (this.countTargetsLeft() === 0) {
           const bonus = this.projectileQueue.length * CONFIG.scoring.unusedProjectileBonus;
           if (bonus > 0) {
@@ -1643,6 +1678,23 @@ export class GameSimulation {
   }
 
   getRenderState(): GameRenderState {
+    const activeProjPositions = this.activeProjectiles.map((p) => ({
+      x: p.position.x,
+      y: p.position.y,
+    }));
+    let gloopMoodSummary: CharacterMood =
+      this.status === 'won' || this.defeatedGloopFlashes.length > 0
+        ? 'defeated'
+        : this.status === 'lost' || this.tauntTicksRemaining > 0
+          ? 'taunt'
+          : 'idle';
+    let projectileMoodSummary: CharacterMood =
+      this.status === 'lost'
+        ? 'defeated'
+        : this.aiming || this.shotPhase === 'flying'
+          ? 'taunt'
+          : 'idle';
+
     const bodies: RenderBodySnapshot[] = [];
     for (const body of Composite.allBodies(this.engine.world)) {
       const meta = getMeta(body);
@@ -1651,6 +1703,7 @@ export class GameSimulation {
       }
       if (meta.kind === 'boss_gloop') {
         const bs = this.bossMachine.getSnapshot();
+        const bossMood: CharacterMood = this.status === 'lost' ? 'taunt' : bs.mood;
         bodies.push({
           id: meta.id,
           kind: 'boss_gloop',
@@ -1660,8 +1713,40 @@ export class GameSimulation {
           radius: bs.radius,
           hp: bs.hp,
           maxHp: bs.maxHp,
+          mood: bossMood,
         });
         continue;
+      }
+      let mood: CharacterMood = 'idle';
+      if (meta.kind === 'gloop') {
+        const threatened =
+          this.aiming ||
+          meta.hp < meta.maxHp ||
+          activeProjPositions.some((p) => Math.hypot(p.x - body.position.x, p.y - body.position.y) < 280);
+        if (meta.hp <= 0 || this.status === 'won') {
+          mood = 'defeated';
+        } else if (threatened) {
+          mood = 'scared';
+        } else if (this.status === 'lost' || this.tauntTicksRemaining > 0) {
+          mood = 'taunt';
+        }
+        if (mood === 'scared' && gloopMoodSummary !== 'defeated') {
+          gloopMoodSummary = 'scared';
+        }
+      } else if (meta.kind === 'projectile') {
+        const speed = Math.hypot(body.velocity.x, body.velocity.y);
+        if (this.status === 'lost' || (meta.hitSomething && speed < 1.2)) {
+          mood = 'defeated';
+        } else if (
+          meta.projectileKind === 'bomb' &&
+          meta.fuseRemaining !== undefined &&
+          meta.fuseRemaining <= 0.45
+        ) {
+          mood = 'scared';
+          projectileMoodSummary = 'scared';
+        } else if (!meta.hitSomething && (this.aiming || this.shotPhase === 'flying')) {
+          mood = 'taunt';
+        }
       }
       bodies.push({
         id: meta.id,
@@ -1681,6 +1766,7 @@ export class GameSimulation {
         vy: body.velocity.y,
         squash: this.featureFlags.screenEffects ? (meta.squash ?? 0) : 0,
         snowDepth: meta.kind === 'block' ? this.snowPiles.getBlockSnow(meta.id) : 0,
+        mood,
       });
     }
 
@@ -1788,6 +1874,12 @@ export class GameSimulation {
       ghost: this.buildGhostRenderState(),
       lastShotSummary: this.lastShotSummary ?? undefined,
       build: this.mode === 'build' ? this.getBuildRenderState() : undefined,
+      defeatedGloops: this.defeatedGloopFlashes.map((fl) => ({ ...fl })),
+      characterMoodSummary: {
+        gloop: gloopMoodSummary,
+        boss: this.mode === 'boss' ? (this.status === 'lost' ? 'taunt' : this.bossMachine.getSnapshot().mood) : 'idle',
+        projectile: projectileMoodSummary,
+      },
     };
   }
 

@@ -1,0 +1,155 @@
+{
+  "satireNotice": "Fictional satire: invented characters, parties, symbols, and voices only. Cartoon slapstick—no real politicians, groups, or analytics.",
+  "offices": [
+    {
+      "id": "office-1",
+      "title": "Frost Ward Councillor",
+      "party": "The Snowcone Coalition",
+      "symbol": "Golden Mittens",
+      "unlocksAfterLevelId": null
+    },
+    {
+      "id": "office-2",
+      "title": "Deputy Glacier Steward",
+      "party": "Scarf & Thermos Bloc",
+      "symbol": "Crowned Snowman",
+      "unlocksAfterLevelId": "level-03"
+    },
+    {
+      "id": "office-3",
+      "title": "High Treasury Icicle Chair",
+      "party": "The Cocoa Guild",
+      "symbol": "Marshmallow Seal",
+      "unlocksAfterLevelId": "level-06"
+    },
+    {
+      "id": "office-4",
+      "title": "Acting Winter Premier",
+      "party": "Grand Jelly Senate",
+      "symbol": "Frost Crown",
+      "unlocksAfterLevelId": "level-09"
+    }
+  ],
+  "chapters": [
+    {
+      "triggerLevelId": "level-01",
+      "chapterNumber": "Chapter I",
+      "chapterTitle": "The Great Scarf Accord",
+      "officeId": "office-1",
+      "villainId": "councillor-gloop",
+      "villainName": "Councillor Wobble",
+      "villainTitle": "Supervisor of Frozen Permits",
+      "villainParty": "Sub-Zero Bureaucracy",
+      "villainSymbol": "Rubber Stamp on Ice",
+      "villainColor": "#a855f7",
+      "dialogue": [
+        {
+          "speaker": "Councillor Wobble",
+          "role": "Villain",
+          "line": "No snowball fights without Form 12-B stamped in triplicate!"
+        },
+        {
+          "speaker": "Barnaby Frost",
+          "role": "Challenger",
+          "line": "Watch our slingshot file an express motion straight into your podium."
+        }
+      ]
+    },
+    {
+      "triggerLevelId": "level-04",
+      "chapterNumber": "Chapter II",
+      "chapterTitle": "The Thermos Filibuster",
+      "officeId": "office-2",
+      "villainId": "inspector-chilly",
+      "villainName": "Inspector Fudge-Ice",
+      "villainTitle": "Chair of Infinite Mic Checks",
+      "villainParty": "Endless Debate Front",
+      "villainSymbol": "Tilted Megaphone",
+      "villainColor": "#38bdf8",
+      "dialogue": [
+        {
+          "speaker": "Inspector Fudge-Ice",
+          "role": "Villain",
+          "line": "Our glass skylight chamber is completely impact-certified... mostly!"
+        },
+        {
+          "speaker": "Triplet Flurry",
+          "role": "Challenger",
+          "line": "Let's test that certification with three mid-air pinch splits."
+        }
+      ]
+    },
+    {
+      "triggerLevelId": "level-07",
+      "chapterNumber": "Chapter III",
+      "chapterTitle": "Audit of the Cocoa Vaults",
+      "officeId": "office-3",
+      "villainId": "treasurer-puddle",
+      "villainName": "Treasurer Puddlewick",
+      "villainTitle": "Keeper of Gift-Wrapped Crates",
+      "villainParty": "Cocoa Surplus Union",
+      "villainSymbol": "Hollow Gift Box",
+      "villainColor": "#facc15",
+      "dialogue": [
+        {
+          "speaker": "Treasurer Puddlewick",
+          "role": "Villain",
+          "line": "Those red crates contain urgent peppermint stationery—do NOT jar them!"
+        },
+        {
+          "speaker": "Powderkeg Cocoa",
+          "role": "Challenger",
+          "line": "Funny, they shake just like confetti cannons when pinched."
+        }
+      ]
+    },
+    {
+      "triggerLevelId": "level-10",
+      "chapterNumber": "Chapter IV",
+      "chapterTitle": "Siege of Snowflake Senate",
+      "officeId": "office-4",
+      "villainId": "senator-gelatin",
+      "villainName": "Senator Gelato",
+      "villainTitle": "Warden of Stone Arches",
+      "villainParty": "Granite Bench Club",
+      "villainSymbol": "Wobbly Pillar",
+      "villainColor": "#22c55e",
+      "dialogue": [
+        {
+          "speaker": "Senator Gelato",
+          "role": "Villain",
+          "line": "Nobody breaches the Fortress before supper adjournment!"
+        },
+        {
+          "speaker": "Gale Crescent",
+          "role": "Challenger",
+          "line": "Good thing boomerangs take the back entrance."
+        }
+      ]
+    },
+    {
+      "triggerLevelId": "boss-king-gloop",
+      "chapterNumber": "Finale",
+      "chapterTitle": "Audience With King Gloop",
+      "officeId": "office-4",
+      "villainId": "king-gloop",
+      "villainName": "King Gloop",
+      "villainTitle": "Supreme Sovereign of Jelly Podiums",
+      "villainParty": "Royal Wobble Assembly",
+      "villainSymbol": "Lopsided Ice Crown",
+      "villainColor": "#c084fc",
+      "dialogue": [
+        {
+          "speaker": "King Gloop",
+          "role": "Boss",
+          "line": "I ducked your first preview line already—my royal wobbles are untouchable!"
+        },
+        {
+          "speaker": "Barnaby Frost",
+          "role": "Challenger",
+          "line": "Try dodging a last-millisecond flick and a frosty two-hand shield!"
+        }
+      ]
+    }
+  ]
+}
