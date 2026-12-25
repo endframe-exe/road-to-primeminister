@@ -900,7 +900,9 @@ function findMagneticHoverTarget(
   logicalY: number,
 ): { target: HTMLButtonElement | null; snappedX: number; snappedY: number } {
   const buttons = Array.from(
-    uiLayer.querySelectorAll<HTMLButtonElement>('button.ps-btn, button.ps-level-card'),
+    uiLayer.querySelectorAll<HTMLButtonElement>(
+      'button.ps-btn, button.ps-lightbeam-btn, button.ps-dock-item, button.ps-level-card',
+    ),
   );
 
   if (typeof document === 'undefined' || currentRect.width <= 0 || currentRect.height <= 0) {
@@ -984,6 +986,7 @@ declare global {
       lowMemoryMode: boolean;
       audioReady: boolean;
       audioState: string;
+      activeMotionWidgets: number;
       frameTimes: {
         avgMs: number;
         p95Ms: number;
@@ -1018,7 +1021,9 @@ uiLayer.addEventListener(
   'click',
   (ev) => {
     if (!settings.featureFlags.winterSnow) return;
-    const btn = (ev.target as HTMLElement | null)?.closest('button.ps-btn, button.ps-level-card');
+    const btn = (ev.target as HTMLElement | null)?.closest(
+      'button.ps-btn, button.ps-lightbeam-btn, button.ps-dock-item, button.ps-level-card',
+    );
     if (!btn) return;
     const pt = uiSnowOverlay.puffElement(btn, currentRect);
     if (pt) {
@@ -1437,6 +1442,22 @@ function frame(nowMs: number): void {
     showRotatePrompt,
   });
 
+  if (
+    ui.getScreen() !== 'playing' &&
+    currentRect.width > 0 &&
+    currentRect.height > 0 &&
+    displayCursorFrame.confidence > 0 &&
+    (activeInput.kind === 'hand' || activeInput.kind === 'replay')
+  ) {
+    const clientX =
+      currentRect.left + (displayCursorFrame.x / CONFIG.display.logicalWidth) * currentRect.width;
+    const clientY =
+      currentRect.top + (displayCursorFrame.y / CONFIG.display.logicalHeight) * currentRect.height;
+    ui.updateMotionCursor(clientX, clientY, true);
+  } else if (ui.getScreen() === 'playing') {
+    ui.updateMotionCursor(null, null, false);
+  }
+
   const workMs = performance.now() - workStartMs;
   if (lastFrameMs > 0 && dtSeconds > 0 && dtSeconds < 0.25) {
     qualityGovernor.recordFrame(dtSeconds * 1000, workMs);
@@ -1500,6 +1521,7 @@ function frame(nowMs: number): void {
     lowMemoryMode,
     audioReady: soundEngine.isAudioReady(),
     audioState: soundEngine.getContextState(),
+    activeMotionWidgets: ui.getActiveMotionWidgetCount(),
     frameTimes: latestFrameTimes,
     segmentationMetrics: segMetrics,
     faceMetrics: fMetrics,

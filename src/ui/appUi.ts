@@ -16,11 +16,24 @@ import type { CalibrationResult, CalibrationSnapshot } from '../input/calibratio
 import type { NoiseCalibrationResult, NoiseCalibrationSnapshot } from '../input/shoutDetector.ts';
 import type { EditorTool, LevelEditorController } from './levelEditor.ts';
 import { isLevelUnlocked } from './progressStorage.ts';
+import { CardSwapController, CARD_SWAP_CSS } from './cardSwap.ts';
+import type { MotionWidgetController } from './gsapMotion.ts';
+import { LIGHT_BEAM_BUTTON_CSS, bindLightBeamButtons } from './lightBeamButton.ts';
+import { MAGNIFICATION_DOCK_CSS, MagnificationDockController } from './magnificationDock.ts';
+import { TiltedCardGroupController, TILTED_CARD_CSS } from './tiltedCard.ts';
+import {
+  CHAPTER_RECAP_CARDS,
+  DOCK_ICONS,
+  WINTER_GALLERY_CARDS,
+  buildLevelPreviewSvg,
+} from './winterArt.ts';
 
 export type AppScreen =
   | 'main-menu'
   | 'levels'
   | 'modes'
+  | 'gallery'
+  | 'recaps'
   | 'create'
   | 'settings'
   | 'playing'
@@ -443,6 +456,18 @@ const STYLE_TEXT = `
     font-weight: 700;
     backdrop-filter: blur(12px);
   }
+  .ps-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    margin: 14px 0 8px 0;
+  }
+  ${LIGHT_BEAM_BUTTON_CSS}
+  ${MAGNIFICATION_DOCK_CSS}
+  ${TILTED_CARD_CSS}
+  ${CARD_SWAP_CSS}
 `;
 
 export class AppUi {
@@ -465,10 +490,13 @@ export class AppUi {
   private rotateEl!: HTMLElement;
 
   private screen: AppScreen = 'main-menu';
+  private lastRenderedScreen: AppScreen = 'main-menu';
   private settingsReturnScreen: 'main-menu' | 'pause' = 'main-menu';
   private phoneGuideReturnScreen: AppScreen = 'settings';
   private testingFromEditor = false;
   private dismissedResultForTick = -1;
+  private motionWidgets: MotionWidgetController[] = [];
+  private recapFrontIndex = 0;
 
   constructor(root: HTMLElement, callbacks: UiCallbacks, initialScreen: AppScreen = 'main-menu') {
     this.root = root;
@@ -567,7 +595,26 @@ export class AppUi {
     return this.screen;
   }
 
+  private cleanupMotionWidgets(): void {
+    while (this.motionWidgets.length > 0) {
+      this.motionWidgets.pop()?.destroy();
+    }
+  }
+
+  getActiveMotionWidgetCount(): number {
+    return this.motionWidgets.length;
+  }
+
+  updateMotionCursor(clientX: number | null, clientY: number | null, isHandCursor = false): void {
+    for (const widget of this.motionWidgets) {
+      widget.updateCursor?.(clientX, clientY, isHandCursor);
+    }
+  }
+
   setScreen(screen: AppScreen): void {
+    if (screen !== this.screen) {
+      this.cleanupMotionWidgets();
+    }
     this.screen = screen;
     if (screen !== 'settings') {
       this.modalEl.dataset.sig = '';
@@ -575,6 +622,7 @@ export class AppUi {
   }
 
   closeOverlays(): void {
+    this.cleanupMotionWidgets();
     this.screen = 'playing';
     this.testingFromEditor = false;
     this.jsonModalEl.style.display = 'none';
@@ -597,6 +645,8 @@ export class AppUi {
       this.screen === 'main-menu' ||
       this.screen === 'levels' ||
       this.screen === 'modes' ||
+      this.screen === 'gallery' ||
+      this.screen === 'recaps' ||
       this.screen === 'create' ||
       this.screen === 'settings' ||
       this.screen === 'pause' ||
@@ -684,6 +734,12 @@ export class AppUi {
     } = params;
 
     this.rotateEl.style.display = showRotatePrompt ? 'flex' : 'none';
+
+    // Clear lingering motion widgets synchronously whenever the screen changes
+    if (this.lastRenderedScreen !== this.screen) {
+      this.cleanupMotionWidgets();
+      this.lastRenderedScreen = this.screen;
+    }
 
     // Show HUD only during active gameplay (or editor/sandbox)
     const showHud = this.screen === 'playing' || this.screen === 'pause' || this.screen === 'editor';
@@ -773,11 +829,19 @@ export class AppUi {
       return;
     }
     if (this.screen === 'levels') {
-      this.renderLevelSelectModal(params.levels, params.customLevels, params.progress);
+      this.renderLevelSelectModal(params.levels, params.customLevels, params.progress, isPhone);
       return;
     }
     if (this.screen === 'modes') {
       this.renderModesModal(twoPlayer, featureFlags.bossFight);
+      return;
+    }
+    if (this.screen === 'gallery') {
+      this.renderGalleryModal(isPhone);
+      return;
+    }
+    if (this.screen === 'recaps') {
+      this.renderRecapsModal(params.levels);
       return;
     }
     if (this.screen === 'create') {
@@ -832,6 +896,7 @@ export class AppUi {
       return;
     }
 
+    this.cleanupMotionWidgets();
     this.modalEl.style.display = 'none';
     this.modalEl.dataset.sig = '';
   }
@@ -842,53 +907,111 @@ export class AppUi {
     this.modalEl.dataset.testid = 'main-menu-modal';
     if (this.modalEl.dataset.sig === sig) return;
     this.modalEl.dataset.sig = sig;
+    this.cleanupMotionWidgets();
 
     const subtitle =
       isPhone && inputKind === 'pointer'
         ? 'Touch & pull the slingshot to fire — or opt into front-camera hand tracking.'
         : 'Hand-tracked slingshot physics. Pinch, pull back, and release—100% locally in your browser.';
 
+    const dockItems = [
+      { id: 'levels', testId: 'menu-levels', label: 'Levels', icon: DOCK_ICONS.levels },
+      { id: 'modes', testId: 'menu-modes', label: 'Modes', icon: DOCK_ICONS.modes },
+      { id: 'create', testId: 'menu-create', label: 'Create', icon: DOCK_ICONS.create },
+      { id: 'gallery', testId: 'menu-gallery', label: 'Gallery', icon: DOCK_ICONS.gallery },
+      { id: 'recaps', testId: 'menu-recaps', label: 'Recaps', icon: DOCK_ICONS.recaps },
+      { id: 'settings', testId: 'menu-settings', label: 'Settings', icon: DOCK_ICONS.settings },
+      ...(isPhone
+        ? [
+            {
+              id: 'phone-hand',
+              testId: 'menu-phone-hand',
+              label: inputKind === 'hand' ? 'Touch Mode' : 'Hand Cam',
+              icon: DOCK_ICONS.hand,
+            },
+          ]
+        : []),
+    ];
+
+    const dockHtml = dockItems
+      .map(
+        (item) => `
+        <button
+          class="ps-dock-item ${item.id === 'phone-hand' && inputKind === 'hand' ? 'ps-dock-active' : ''}"
+          data-menu="${item.id}"
+          data-testid="${item.testId}"
+          aria-label="${item.label}"
+        >
+          <span class="ps-dock-icon">${item.icon}</span>
+          <span class="ps-dock-tooltip" role="tooltip">${item.label}</span>
+        </button>
+      `,
+      )
+      .join('');
+
     this.modalEl.innerHTML = `
-      <div class="ps-panel" style="max-width:540px;text-align:center">
+      <div class="ps-panel" style="max-width:640px;text-align:center">
         <h1>Pinch Siege</h1>
         <p>${subtitle}</p>
-        <div class="ps-menu-grid">
-          <button class="ps-btn ps-btn-primary" style="grid-column:1 / -1" data-menu="play" data-testid="menu-play">Play</button>
-          <button class="ps-btn" data-menu="levels" data-testid="menu-levels">Levels</button>
-          <button class="ps-btn" data-menu="modes" data-testid="menu-modes">Modes</button>
-          <button class="ps-btn" data-menu="create" data-testid="menu-create">Create</button>
-          <button class="ps-btn" data-menu="settings" data-testid="menu-settings">Settings</button>
-          ${
-            isPhone
-              ? `<button class="ps-btn ${inputKind === 'hand' ? 'ps-btn-active' : ''}" style="grid-column:1 / -1" data-menu="phone-hand" data-testid="menu-phone-hand">${
-                  inputKind === 'hand'
-                    ? 'Switch Back to Touch'
-                    : 'Try Front-Camera Hand Tracking (Opt-in)'
-                }</button>`
-              : ''
-          }
+        <div class="ps-hero-actions">
+          <button class="ps-lightbeam-btn" data-menu="play" data-testid="menu-play">
+            <span class="ps-lightbeam-ring" aria-hidden="true"></span>
+            <span class="ps-lightbeam-core" aria-hidden="true"></span>
+            <span class="ps-lightbeam-shine" aria-hidden="true"></span>
+            <span class="ps-lightbeam-label">Play</span>
+          </button>
+          <button class="ps-lightbeam-btn ps-lightbeam-btn-secondary" data-menu="continue-story" data-testid="menu-continue-story">
+            <span class="ps-lightbeam-ring" aria-hidden="true"></span>
+            <span class="ps-lightbeam-core" aria-hidden="true"></span>
+            <span class="ps-lightbeam-shine" aria-hidden="true"></span>
+            <span class="ps-lightbeam-label">Continue Story</span>
+          </button>
         </div>
+        <div class="ps-dock-shell">
+          <nav class="ps-dock-panel" data-testid="main-menu-dock" aria-label="Main Menu Navigation">
+            ${dockHtml}
+          </nav>
+        </div>
+        <div style="margin-top:10px;font-size:12px;color:#94a3b8">Fictional satire • Original winter slapstick • Camera never leaves your device</div>
       </div>
     `;
 
     this.modalEl.querySelector('[data-menu="play"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
       this.screen = 'playing';
       this.callbacks.onPlay();
     });
+    this.modalEl.querySelector('[data-menu="continue-story"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
+      this.screen = 'recaps';
+    });
     this.modalEl.querySelector('[data-menu="levels"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
       this.screen = 'levels';
     });
     this.modalEl.querySelector('[data-menu="modes"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
       this.screen = 'modes';
     });
     this.modalEl.querySelector('[data-menu="create"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
       this.screen = 'create';
     });
+    this.modalEl.querySelector('[data-menu="gallery"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
+      this.screen = 'gallery';
+    });
+    this.modalEl.querySelector('[data-menu="recaps"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
+      this.screen = 'recaps';
+    });
     this.modalEl.querySelector('[data-menu="settings"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
       this.settingsReturnScreen = 'main-menu';
       this.screen = 'settings';
     });
     this.modalEl.querySelector('[data-menu="phone-hand"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
       if (inputKind === 'hand') {
         this.callbacks.onUseMouse();
       } else {
@@ -896,6 +1019,18 @@ export class AppUi {
         this.screen = 'phone-hand-guide';
       }
     });
+
+    this.motionWidgets.push(bindLightBeamButtons(this.modalEl));
+    const dockEl = this.modalEl.querySelector<HTMLElement>('[data-testid="main-menu-dock"]');
+    if (dockEl) {
+      this.motionWidgets.push(
+        new MagnificationDockController(dockEl, {
+          isTouchDevice: isPhone,
+          baseSize: isPhone ? 50 : 56,
+          magnification: isPhone ? 50 : 78,
+        }),
+      );
+    }
   }
 
   private renderPhoneHandGuideModal(): void {
@@ -1195,14 +1330,16 @@ export class AppUi {
     levels: readonly LevelDefinition[],
     customLevels: readonly LevelDefinition[],
     progress: ProgressMap,
+    isPhone = false,
   ): void {
-    const sig = `levels:${levels.length}:${customLevels.map((l) => l.id).join(',')}:${JSON.stringify(progress)}`;
+    const sig = `levels:${levels.length}:${customLevels.map((l) => l.id).join(',')}:${isPhone}:${JSON.stringify(progress)}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'level-select-modal';
     if (this.modalEl.dataset.sig === sig) {
       return;
     }
     this.modalEl.dataset.sig = sig;
+    this.cleanupMotionWidgets();
 
     const builtInCards = levels.map((lvl, idx) => {
       const unlocked = isLevelUnlocked(idx, levels, progress);
@@ -1210,14 +1347,18 @@ export class AppUi {
       const stars = p?.stars ?? 0;
       const starIcons = '★'.repeat(stars) + '☆'.repeat(3 - stars);
       return `
-        <button class="ps-level-card" data-level-id="${escapeHtml(lvl.id)}" ${unlocked ? '' : 'disabled data-locked="true"'}>
-          ${buildLevelPreviewSvg(lvl)}
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8">
-            <span>Level ${idx + 1}</span>
-            <span>${unlocked ? `Best: ${p?.bestScore ?? 0}` : '🔒 Locked'}</span>
+        <button class="ps-level-card ${unlocked ? 'ps-tilt-card' : ''}" data-level-id="${escapeHtml(lvl.id)}" ${unlocked ? '' : 'disabled data-locked="true"'}>
+          <div class="ps-tilt-inner">
+            <div class="ps-tilt-glare" aria-hidden="true"></div>
+            ${buildLevelPreviewSvg(lvl)}
+            <div class="ps-tilt-overlay" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8">
+              <span>Level ${idx + 1}</span>
+              <span>${unlocked ? `Best: ${p?.bestScore ?? 0}` : '🔒 Locked'}</span>
+            </div>
+            <div class="ps-tilt-overlay" style="font-weight:800;font-size:15px">${escapeHtml(lvl.name)}</div>
+            <div class="ps-stars ps-tilt-overlay">${unlocked ? starIcons : '🔒'}</div>
           </div>
-          <div style="font-weight:800;font-size:15px">${escapeHtml(lvl.name)}</div>
-          <div class="ps-stars">${unlocked ? starIcons : '🔒'}</div>
+          ${unlocked ? `<div class="ps-tilt-tooltip" aria-hidden="true">Play ${escapeHtml(lvl.name)}</div>` : ''}
         </button>
       `;
     });
@@ -1227,14 +1368,18 @@ export class AppUi {
       const stars = p?.stars ?? 0;
       const starIcons = '★'.repeat(stars) + '☆'.repeat(3 - stars);
       return `
-        <button class="ps-level-card" data-level-id="${escapeHtml(lvl.id)}">
-          ${buildLevelPreviewSvg(lvl)}
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8">
-            <span>Custom</span>
-            <span>Best: ${p?.bestScore ?? 0}</span>
+        <button class="ps-level-card ps-tilt-card" data-level-id="${escapeHtml(lvl.id)}">
+          <div class="ps-tilt-inner">
+            <div class="ps-tilt-glare" aria-hidden="true"></div>
+            ${buildLevelPreviewSvg(lvl)}
+            <div class="ps-tilt-overlay" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8">
+              <span>Custom</span>
+              <span>Best: ${p?.bestScore ?? 0}</span>
+            </div>
+            <div class="ps-tilt-overlay" style="font-weight:800;font-size:15px">${escapeHtml(lvl.name)}</div>
+            <div class="ps-stars ps-tilt-overlay">${starIcons}</div>
           </div>
-          <div style="font-weight:800;font-size:15px">${escapeHtml(lvl.name)}</div>
-          <div class="ps-stars">${starIcons}</div>
+          <div class="ps-tilt-tooltip" aria-hidden="true">Play ${escapeHtml(lvl.name)}</div>
         </button>
       `;
     });
@@ -1250,6 +1395,7 @@ export class AppUi {
     `;
 
     this.modalEl.querySelector('[data-modal="close"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
       this.screen = 'main-menu';
     });
     this.modalEl.querySelectorAll<HTMLButtonElement>('[data-level-id]').forEach((btn) => {
@@ -1258,11 +1404,153 @@ export class AppUi {
         const id = btn.dataset.levelId;
         const found = [...levels, ...customLevels].find((l) => l.id === id);
         if (found) {
+          this.cleanupMotionWidgets();
           this.screen = 'playing';
           this.testingFromEditor = false;
           this.callbacks.onSelectLevel(found);
         }
       });
+    });
+
+    const gridEl = this.modalEl.querySelector<HTMLElement>('.ps-level-grid');
+    if (gridEl) {
+      this.motionWidgets.push(
+        new TiltedCardGroupController(gridEl, {
+          isTouchDevice: isPhone,
+          rotateAmplitude: 11,
+          scaleOnHover: 1.04,
+        }),
+      );
+    }
+  }
+
+  private renderGalleryModal(isPhone = false): void {
+    const sig = `gallery:${isPhone}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'gallery-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+    this.cleanupMotionWidgets();
+
+    const cardsHtml = WINTER_GALLERY_CARDS.map(
+      (c) => `
+      <div class="ps-gallery-card ps-tilt-card" data-gallery-id="${escapeHtml(c.id)}" tabindex="0">
+        <div class="ps-tilt-inner">
+          <div class="ps-tilt-glare" aria-hidden="true"></div>
+          <img class="ps-gallery-art" src="${c.imageSrc}" alt="${escapeHtml(c.name)}" />
+          <div class="ps-tilt-overlay" style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
+            <span style="font-weight:800;font-size:15px">${escapeHtml(c.name)}</span>
+            <span class="ps-gallery-badge" style="border-color:${c.badgeColor}">${escapeHtml(c.role)}</span>
+          </div>
+          <p class="ps-tilt-overlay" style="margin:2px 0 0 0;font-size:12px;color:#cbd5e1;line-height:1.35">${escapeHtml(c.ability)}</p>
+        </div>
+        <div class="ps-tilt-tooltip" aria-hidden="true">${escapeHtml(c.name)} • ${escapeHtml(c.role)}</div>
+      </div>
+    `,
+    ).join('');
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:860px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h2>Winter Cast Gallery</h2>
+          <button class="ps-btn" data-menu="back" data-testid="gallery-back">Back</button>
+        </div>
+        <p style="margin-bottom:8px">Original winter characters. Tilt cards with mouse or hand cursor.</p>
+        <div class="ps-gallery-grid" data-testid="gallery-grid">${cardsHtml}</div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
+      this.screen = 'main-menu';
+    });
+
+    const gridEl = this.modalEl.querySelector<HTMLElement>('[data-testid="gallery-grid"]');
+    if (gridEl) {
+      this.motionWidgets.push(
+        new TiltedCardGroupController(gridEl, {
+          isTouchDevice: isPhone,
+          rotateAmplitude: 14,
+          scaleOnHover: 1.07,
+        }),
+      );
+    }
+  }
+
+  private renderRecapsModal(levels: readonly LevelDefinition[]): void {
+    const sig = 'recaps-modal';
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'recaps-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+    this.cleanupMotionWidgets();
+
+    const cardsHtml = CHAPTER_RECAP_CARDS.map(
+      (c, idx) => `
+      <div class="ps-swap-card" data-recap-card="${idx}" data-testid="recap-card-${idx}">
+        <img class="ps-swap-card-art" src="${c.imageSrc}" alt="${escapeHtml(c.title)}" />
+        <div class="ps-swap-card-body">
+          <div class="ps-swap-chip">${escapeHtml(c.chapterLabel)}</div>
+          <h3 class="ps-swap-title">${escapeHtml(c.title)}</h3>
+          <p class="ps-swap-summary">${escapeHtml(c.summary)}</p>
+        </div>
+      </div>
+    `,
+    ).join('');
+
+    this.recapFrontIndex = 0;
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:560px;text-align:center">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h2>Chapter Recaps</h2>
+          <button class="ps-btn" data-menu="back" data-testid="recaps-back">Back</button>
+        </div>
+        <div style="font-size:12px;color:#93c5fd;margin-top:2px" data-testid="satire-notice">Fictional satire • Tap deck or Next Recap to advance (no auto timer)</div>
+        <div class="ps-cardswap-stage" data-testid="cardswap-stage" role="button" tabindex="0" aria-label="Tap to swap recap card">
+          <div class="ps-cardswap-stack">${cardsHtml}</div>
+        </div>
+        <div style="font-size:13px;color:#cbd5e1;margin-bottom:10px" data-testid="recap-counter">Chapter 1 of ${CHAPTER_RECAP_CARDS.length}</div>
+        <div class="ps-group" style="justify-content:center">
+          <button class="ps-btn" data-recap="next" data-testid="recap-next">Next Recap →</button>
+          <button class="ps-btn ps-btn-primary" data-recap="play-chapter" data-testid="recap-play-chapter">Play Chapter →</button>
+        </div>
+      </div>
+    `;
+
+    const counterEl = this.modalEl.querySelector<HTMLElement>('[data-testid="recap-counter"]');
+    const stageEl = this.modalEl.querySelector<HTMLElement>('[data-testid="cardswap-stage"]');
+    let swapCtrl: CardSwapController | null = null;
+    if (stageEl) {
+      swapCtrl = new CardSwapController(stageEl, {
+        cardDistance: 24,
+        verticalDistance: 18,
+        skewAmount: 3.5,
+        onAdvance: (frontIdx) => {
+          this.recapFrontIndex = frontIdx;
+          if (counterEl) {
+            counterEl.textContent = `Chapter ${frontIdx + 1} of ${CHAPTER_RECAP_CARDS.length}`;
+          }
+        },
+      });
+      this.motionWidgets.push(swapCtrl);
+    }
+
+    this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
+      this.screen = 'main-menu';
+    });
+    this.modalEl.querySelector('[data-recap="next"]')?.addEventListener('click', () => {
+      swapCtrl?.advance();
+    });
+    this.modalEl.querySelector('[data-recap="play-chapter"]')?.addEventListener('click', () => {
+      const spec = CHAPTER_RECAP_CARDS[this.recapFrontIndex] ?? CHAPTER_RECAP_CARDS[0]!;
+      const found = levels.find((l) => l.id === spec.levelId) ?? levels[0];
+      if (found) {
+        this.cleanupMotionWidgets();
+        this.screen = 'playing';
+        this.callbacks.onSelectLevel(found);
+      }
     });
   }
 
@@ -1849,45 +2137,6 @@ export class AppUi {
       this.jsonModalEl.style.display = 'none';
     });
   }
-}
-
-function buildLevelPreviewSvg(level: LevelDefinition): string {
-  const groundTopY = CONFIG.physics.groundCenterY - CONFIG.physics.groundHeight / 2;
-  const blocksSvg = level.blocks
-    .map((b) => {
-      const fill =
-        b.material === 'glass' ? '#7dd3fc' : b.material === 'wood' ? '#d97706' : '#94a3b8';
-      return `<rect x="${b.x - b.width / 2}" y="${b.y - b.height / 2}" width="${b.width}" height="${b.height}" fill="${fill}" opacity="0.9"/>`;
-    })
-    .join('');
-
-  const tntsSvg = level.tnts
-    .map((t) => {
-      const s = t.size ?? CONFIG.tnt.size;
-      return `<rect x="${t.x - s / 2}" y="${t.y - s / 2}" width="${s}" height="${s}" fill="#ef4444"/>`;
-    })
-    .join('');
-
-  const gloopsSvg = level.gloops
-    .map(
-      (g) =>
-        `<circle cx="${g.x}" cy="${g.y}" r="${(g.radius ?? CONFIG.gloop.radius) * 1.15}" fill="#a855f7" stroke="#f3e8ff" stroke-width="6"/>`,
-    )
-    .join('');
-
-  const sx = level.slingshot?.x ?? CONFIG.slingshot.anchorX;
-  const sy = level.slingshot?.y ?? CONFIG.slingshot.anchorY;
-
-  return `
-    <svg class="ps-preview-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <rect x="0" y="${groundTopY}" width="1600" height="${900 - groundTopY}" fill="#1e293b"/>
-      <rect x="0" y="${groundTopY}" width="1600" height="16" fill="#e2e8f0"/>
-      <line x1="${sx}" y1="${groundTopY}" x2="${sx}" y2="${sy}" stroke="#b45309" stroke-width="24" stroke-linecap="round"/>
-      ${blocksSvg}
-      ${tntsSvg}
-      ${gloopsSvg}
-    </svg>
-  `;
 }
 
 function escapeHtml(text: string): string {
