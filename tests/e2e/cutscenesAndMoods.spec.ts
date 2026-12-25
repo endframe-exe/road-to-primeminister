@@ -56,7 +56,7 @@ test.describe('GSAP Cutscenes, Count-Up Stars, Promotion Ceremony & Skip', () =>
 
     // 3. Promotion Ceremony between offices can be viewed and skipped cleanly
     await page.getByRole('button', { name: 'Main Menu' }).click();
-    await page.getByTestId('menu-continue-story').click();
+    await page.getByTestId('menu-recaps').click();
     await expect(page.getByTestId('recaps-modal')).toBeVisible();
     await page.getByTestId('preview-promotion-btn').click();
     await expect(page.getByTestId('promotion-modal')).toBeVisible();

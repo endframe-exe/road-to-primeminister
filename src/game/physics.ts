@@ -29,11 +29,13 @@ import type {
   GameMode,
   GameRenderState,
   GameSoundHooks,
+  GameStoryEvent,
   GhostProjectileSample,
   GhostShotTimeline,
   LevelDefinition,
   PlayStatus,
   RenderBodySnapshot,
+  StoryEventType,
   TrajectoryPoint,
 } from './types.ts';
 
@@ -179,6 +181,9 @@ export class GameSimulation {
     null;
   private tauntTicksRemaining = 0;
   private shotDamagedGloop = false;
+  private nearMissThisShot = false;
+  private comboEmittedThisShot = false;
+  private pendingStoryEvents: GameStoryEvent[] = [];
   private defeatedGloopFlashes: Array<{
     x: number;
     y: number;
@@ -447,6 +452,23 @@ export class GameSimulation {
     for (const tnt of level.tnts) {
       this.addTntBody(tnt.x, tnt.y, tnt.size ?? CONFIG.tnt.size, tnt.id);
     }
+
+    this.emitStoryEvent('level_start');
+  }
+
+  consumeStoryEvents(): GameStoryEvent[] {
+    if (this.pendingStoryEvents.length === 0) return [];
+    const copy = this.pendingStoryEvents;
+    this.pendingStoryEvents = [];
+    return copy;
+  }
+
+  private emitStoryEvent(type: StoryEventType): void {
+    this.pendingStoryEvents.push({
+      type,
+      levelId: this.levelId,
+      ticksElapsed: this.ticksElapsed,
+    });
   }
 
   loadShouldersLevel(level: ShouldersLevelDef, slingshotPos?: { x: number; y: number }): void {
@@ -560,6 +582,9 @@ export class GameSimulation {
     this.lastShotSummary = null;
     this.tauntTicksRemaining = 0;
     this.shotDamagedGloop = false;
+    this.nearMissThisShot = false;
+    this.comboEmittedThisShot = false;
+    this.pendingStoryEvents = [];
     this.defeatedGloopFlashes = [];
     this.recordedShots = [];
     this.activeRecordedShotIdx = -1;
@@ -962,6 +987,8 @@ export class GameSimulation {
     launchDy: number,
   ): void {
     this.projectileQueue.shift();
+    this.nearMissThisShot = false;
+    this.comboEmittedThisShot = false;
     const spec = CONFIG.projectiles[kind];
 
     const body = Bodies.circle(startX, startY, spec.radius, {
@@ -1240,6 +1267,10 @@ export class GameSimulation {
     this.pendingDestructionIds.add(body.id);
     if (meta.kind === 'block' || meta.kind === 'gloop' || meta.kind === 'tnt') {
       this.shotDestroyedCount += 1;
+      if (this.shotDestroyedCount >= 3 && !this.comboEmittedThisShot) {
+        this.comboEmittedThisShot = true;
+        this.emitStoryEvent('combo');
+      }
     }
 
     if (meta.kind === 'gloop') {
@@ -1531,6 +1562,21 @@ export class GameSimulation {
 
     if (this.shotPhase === 'flying') {
       this.shotTicks += 1;
+      if (!this.nearMissThisShot && !this.shotDamagedGloop && !this.currentShotHitBoss) {
+        for (const body of Composite.allBodies(this.engine.world)) {
+          const bMeta = getMeta(body);
+          if (!bMeta || (bMeta.kind !== 'gloop' && bMeta.kind !== 'boss_gloop')) continue;
+          const targetRadius = bMeta.radius ?? CONFIG.gloop.radius;
+          for (const proj of this.activeProjectiles) {
+            const dist = Math.hypot(body.position.x - proj.position.x, body.position.y - proj.position.y);
+            if (dist <= targetRadius + 72) {
+              this.nearMissThisShot = true;
+              break;
+            }
+          }
+          if (this.nearMissThisShot) break;
+        }
+      }
     } else if (this.shotPhase === 'ready') {
       this.readyTicks += 1;
     }
@@ -1558,6 +1604,7 @@ export class GameSimulation {
         }
         this.status = 'won';
         this.shotPhase = 'ready';
+        this.emitStoryEvent('win');
       }
       return;
     }
@@ -1596,19 +1643,29 @@ export class GameSimulation {
         if (this.mode === 'boss' && !this.currentShotHitBoss) {
           this.bossMachine.onShotMissed();
         }
+        const missedShot = !this.shotDamagedGloop && !this.currentShotHitBoss;
         if (this.countTargetsLeft() > 0 && !this.shotDamagedGloop) {
           this.tauntTicksRemaining = 90;
         }
         this.shotDamagedGloop = false;
+        this.currentShotHitBoss = false;
         if (this.countTargetsLeft() === 0) {
           const bonus = this.projectileQueue.length * CONFIG.scoring.unusedProjectileBonus;
           if (bonus > 0) {
             this.awardScore(this.anchorX, this.anchorY - 80, bonus, '#4ade80');
           }
           this.status = 'won';
+          this.emitStoryEvent('win');
         } else if (this.projectileQueue.length === 0) {
           this.status = 'lost';
+          this.emitStoryEvent('lose');
         } else {
+          if (missedShot) {
+            this.emitStoryEvent(this.nearMissThisShot ? 'near_miss' : 'miss');
+          }
+          if (this.projectileQueue.length === 1) {
+            this.emitStoryEvent('last_shot');
+          }
           this.updateHintForCurrentProjectile();
         }
       }
@@ -2473,6 +2530,7 @@ export class GameSimulation {
     this.status = 'won';
     this.shotPhase = 'ready';
     this.bossSnowballs = [];
+    this.emitStoryEvent('win');
   }
 
   private stepBossGameplay(fixedDt: number): void {

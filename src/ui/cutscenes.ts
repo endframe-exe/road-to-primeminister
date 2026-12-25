@@ -114,7 +114,74 @@ export const CUTSCENE_CSS = `
     min-width: 34px;
     text-align: center;
   }
+  .ps-dialogue-bubble {
+    position: absolute;
+    top: calc(78px + env(safe-area-inset-top));
+    max-width: min(340px, 42vw);
+    background: linear-gradient(155deg, rgba(15, 23, 42, 0.9), rgba(22, 42, 74, 0.9));
+    border: 1px solid rgba(125, 211, 252, 0.48);
+    border-radius: 16px;
+    padding: 8px 12px;
+    color: #f8fafc;
+    backdrop-filter: blur(14px);
+    box-shadow: 0 12px 28px rgba(2, 6, 23, 0.5);
+    pointer-events: none;
+    z-index: 24;
+  }
+  .ps-bubble-left {
+    left: calc(18px + env(safe-area-inset-left));
+    right: auto;
+  }
+  .ps-bubble-right {
+    right: calc(18px + env(safe-area-inset-right));
+    left: auto;
+  }
+  .ps-bubble-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 800;
+    color: #7dd3fc;
+    margin-bottom: 2px;
+  }
+  .ps-bubble-mood {
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    border: 1px solid rgba(125, 211, 252, 0.35);
+    text-transform: uppercase;
+    font-size: 10px;
+    color: #e0f2fe;
+  }
+  .ps-bubble-text {
+    font-size: 13px;
+    line-height: 1.32;
+    font-weight: 600;
+    color: #f8fafc;
+  }
+  .ps-chapter-card {
+    background: rgba(30, 41, 59, 0.72);
+    border: 1px solid rgba(186, 230, 253, 0.22);
+    border-radius: 18px;
+    padding: 14px 16px;
+    text-align: left;
+    margin-bottom: 12px;
+  }
+  .ps-chapter-locked {
+    opacity: 0.62;
+    filter: grayscale(0.35);
+  }
   @media (max-height: 520px) {
+    .ps-dialogue-bubble {
+      top: calc(56px + env(safe-area-inset-top));
+      max-width: min(290px, 40vw);
+      padding: 6px 10px;
+    }
+    .ps-bubble-text {
+      font-size: 12px;
+    }
     .ps-story-overlay {
       top: calc(58px + env(safe-area-inset-top));
       width: min(360px, 60vw);
@@ -422,4 +489,72 @@ function escapeHtml(text: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+}
+
+export class StoryBubbleController {
+  private readonly el: HTMLElement;
+  private activeTimeline: gsap.core.Timeline | null = null;
+  private currentLineId: string | null = null;
+
+  constructor(root: HTMLElement) {
+    this.el = document.createElement('div');
+    this.el.className = 'ps-dialogue-bubble ps-bubble-left';
+    this.el.dataset.testid = 'story-bubble';
+    this.el.style.display = 'none';
+    root.appendChild(this.el);
+  }
+
+  getActiveLineId(): string | null {
+    return this.currentLineId;
+  }
+
+  show(
+    line: { id: string; speaker: string; mood: string; text: string },
+    slingshotOnRight: boolean,
+  ): void {
+    this.activeTimeline?.kill();
+    this.currentLineId = line.id;
+
+    // Place bubble strictly on the OPPOSITE horizontal side from the slingshot
+    this.el.classList.toggle('ps-bubble-left', slingshotOnRight);
+    this.el.classList.toggle('ps-bubble-right', !slingshotOnRight);
+    this.el.style.display = 'block';
+    this.el.dataset.mood = line.mood;
+    this.el.dataset.lineId = line.id;
+    this.el.innerHTML = `
+      <div class="ps-bubble-head">
+        <span data-testid="story-bubble-speaker">${escapeHtml(line.speaker)}</span>
+        <span class="ps-bubble-mood" data-testid="story-bubble-mood">${escapeHtml(line.mood)}</span>
+      </div>
+      <div class="ps-bubble-text" data-testid="story-bubble-text">${escapeHtml(line.text)}</div>
+    `;
+
+    const tl = gsap.timeline({
+      onComplete: () => {
+        this.hide();
+      },
+    });
+    this.activeTimeline = tl;
+
+    if (isReducedMotionPreferred()) {
+      gsap.set(this.el, { opacity: 1, y: 0, scale: 1 });
+      tl.to({}, { duration: 3.1 });
+      return;
+    }
+
+    tl.fromTo(
+      this.el,
+      { opacity: 0, y: -10, scale: 0.94 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.22, ease: 'back.out(1.4)' },
+    )
+      .to({}, { duration: 2.8 })
+      .to(this.el, { opacity: 0, y: -6, duration: 0.25, ease: 'power2.in' });
+  }
+
+  hide(): void {
+    this.activeTimeline?.kill();
+    this.activeTimeline = null;
+    this.currentLineId = null;
+    this.el.style.display = 'none';
+  }
 }

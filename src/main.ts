@@ -18,6 +18,12 @@ import { GameSimulation } from './game/physics.ts';
 import { SHOULDERS_LEVELS } from './game/shouldersLevels.ts';
 import { TwoPlayerController } from './game/twoPlayer.ts';
 import type { LevelDefinition, ProgressMap } from './game/types.ts';
+import {
+  StoryDialogueDirector,
+  findStoryChapterForLevel,
+  loadStoryProgress,
+  saveStoryLevelProgress,
+} from './data/storyEngine.ts';
 import { FaceTracker, type FaceMetrics } from './input/FaceTracker.ts';
 import { HandInput, type HandStatus } from './input/HandInput.ts';
 import type { InputFrame, InputSource } from './input/InputSource.ts';
@@ -123,8 +129,10 @@ window.addEventListener('click', handleAudioFirstTap, { passive: true });
 window.addEventListener('keydown', () => soundEngine.unlock(), { passive: true });
 
 let progress: ProgressMap = loadProgress();
+let storyProgress: ProgressMap = loadStoryProgress();
 let customLevels: LevelDefinition[] = loadCustomLevels();
 let settings: UserSettings = loadSettings();
+const storyDirector = new StoryDialogueDirector();
 simulation.setFeatureFlags(settings.featureFlags);
 if (settings.shoutNoiseFloor !== undefined && settings.shoutThreshold !== undefined) {
   shoutDetector.setThresholds(settings.shoutNoiseFloor, settings.shoutThreshold);
@@ -433,6 +441,16 @@ const ui = new AppUi(
         }
         return;
       }
+      const storyChapter = findStoryChapterForLevel(currentLevel.id);
+      if (storyChapter) {
+        const sIdx = storyChapter.levels.findIndex((l) => l.id === currentLevel.id);
+        if (sIdx >= 0 && sIdx + 1 < storyChapter.levels.length) {
+          tutorial.active = false;
+          simulation.setPaused(false);
+          loadPlayableLevel(storyChapter.levels[sIdx + 1]!);
+        }
+        return;
+      }
       const idx = BUILTIN_LEVELS.findIndex((l) => l.id === currentLevel.id);
       if (idx >= 0 && idx + 1 < BUILTIN_LEVELS.length) {
         tutorial.active = false;
@@ -479,6 +497,13 @@ const ui = new AppUi(
       };
       saveSettings(settings);
       loadPlayableLevel(currentLevel);
+    },
+    onToggleStoryLanguage() {
+      settings = {
+        ...settings,
+        storyLanguage: settings.storyLanguage === 'english' ? 'hinglish' : 'english',
+      };
+      saveSettings(settings);
     },
     onCycleSlingshotHeight() {
       const order: SlingshotHeight[] = ['low', 'middle', 'high'];
@@ -1337,7 +1362,31 @@ function frame(nowMs: number): void {
   ) {
     if (!ui.isEditorOpen() && !twoPlayer.isEnabled()) {
       recordedWinForTick = state.ticksElapsed;
-      progress = saveLevelProgress(state.levelId, state.stars, state.score);
+      if (findStoryChapterForLevel(state.levelId)) {
+        storyProgress = saveStoryLevelProgress(state.levelId, state.stars, state.score);
+      } else {
+        progress = saveLevelProgress(state.levelId, state.stars, state.score);
+      }
+    }
+  }
+
+  // Trigger short non-overlapping event dialogue bubbles + optional audio cues
+  const storyEvents = simulation.consumeStoryEvents();
+  if (storyEvents.length > 0 && ui.getScreen() === 'playing' && !ui.isEditorOpen()) {
+    const ch = findStoryChapterForLevel(state.levelId);
+    if (ch || state.mode === 'level' || state.mode === 'boss') {
+      const chosenEvent = storyEvents[storyEvents.length - 1]!;
+      const resolved = storyDirector.trigger(chosenEvent.type, {
+        chapterId: ch?.id ?? 'ch-1',
+        language: settings.storyLanguage,
+      });
+      if (resolved) {
+        const slingshotOnRight = state.slingshot.anchorX >= CONFIG.display.logicalWidth / 2;
+        ui.showStoryBubble(resolved, slingshotOnRight);
+        if (resolved.sound) {
+          soundEngine.playStoryCue(resolved.sound);
+        }
+      }
     }
   }
 
@@ -1398,6 +1447,8 @@ function frame(nowMs: number): void {
     levels: BUILTIN_LEVELS,
     customLevels,
     progress,
+    storyProgress,
+    storyLanguage: settings.storyLanguage,
     inputKind: activeInput.kind,
     handStatus,
     handErrorDetail,

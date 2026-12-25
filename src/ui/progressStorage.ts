@@ -1,4 +1,5 @@
 import { CONFIG, type FeatureFlagKey, type FeatureFlags } from '../config.ts';
+import type { StoryLanguage } from '../data/storyEngine.ts';
 import {
   validateLevelDefinition,
   type Handedness,
@@ -11,6 +12,7 @@ export interface UserSettings {
   slingshotHeight: SlingshotHeight;
   sensitivity: number;
   snowEnabled: boolean;
+  storyLanguage: StoryLanguage;
   featureFlags: FeatureFlags;
   pinchOnThreshold?: number;
   pinchOffThreshold?: number;
@@ -23,6 +25,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   slingshotHeight: 'middle',
   sensitivity: CONFIG.hand.sensitivityDefault,
   snowEnabled: CONFIG.features.winterSnow,
+  storyLanguage: 'hinglish',
   featureFlags: { ...CONFIG.features },
 };
 
@@ -60,6 +63,7 @@ export function loadSettings(): UserSettings {
       featureFlags.winterSnow = parsed.snowEnabled;
     }
     const snowEnabled = featureFlags.winterSnow;
+    const storyLanguage: StoryLanguage = parsed.storyLanguage === 'english' ? 'english' : 'hinglish';
 
     const pinchOnThreshold =
       typeof parsed.pinchOnThreshold === 'number' && Number.isFinite(parsed.pinchOnThreshold)
@@ -82,6 +86,7 @@ export function loadSettings(): UserSettings {
       slingshotHeight,
       sensitivity,
       snowEnabled,
+      storyLanguage,
       featureFlags,
       pinchOnThreshold,
       pinchOffThreshold,

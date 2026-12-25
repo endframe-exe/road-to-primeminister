@@ -22,10 +22,21 @@ import {
   getStoryCatalog,
   type StoryOffice,
 } from '../data/storyContent.ts';
+import {
+  STORY_CHAPTERS,
+  findStoryChapterForLevel,
+  getStoryChapterPromotion,
+  isChapterCompleted,
+  isChapterUnlocked,
+  isStoryLevelUnlocked,
+  type ResolvedDialogueLine,
+  type StoryLanguage,
+} from '../data/storyEngine.ts';
 import { CardSwapController, CARD_SWAP_CSS } from './cardSwap.ts';
 import {
   CUTSCENE_CSS,
   NonBlockingStoryCutscene,
+  StoryBubbleController,
   playPromotionCeremonyModal,
   playResultScoreStarsTimeline,
   playScreenTransitionTimeline,
@@ -43,6 +54,7 @@ import {
 
 export type AppScreen =
   | 'main-menu'
+  | 'story'
   | 'levels'
   | 'modes'
   | 'gallery'
@@ -76,6 +88,7 @@ export interface UiCallbacks {
   onStartBoss(): void;
   onToggleTwoPlayer(): void;
   onToggleHandedness(): void;
+  onToggleStoryLanguage(): void;
   onCycleSlingshotHeight(): void;
   onChangeSensitivity(sensitivity: number): void;
   onTogglePause(): void;
@@ -498,6 +511,7 @@ export class AppUi {
   private jsonModalEl!: HTMLElement;
   private rotateEl!: HTMLElement;
   private storyOverlayEl!: HTMLElement;
+  private bubbleCtrl!: StoryBubbleController;
 
   private screen: AppScreen = 'main-menu';
   private lastRenderedScreen: AppScreen = 'main-menu';
@@ -590,6 +604,8 @@ export class AppUi {
     this.storyOverlayEl.style.display = 'none';
     this.root.appendChild(this.storyOverlayEl);
 
+    this.bubbleCtrl = new StoryBubbleController(this.root);
+
     this.rotateEl = document.createElement('div');
     this.rotateEl.className = 'ps-rotate-backdrop';
     this.rotateEl.dataset.testid = 'rotate-prompt';
@@ -639,6 +655,14 @@ export class AppUi {
     return this.motionWidgets.length;
   }
 
+  showStoryBubble(line: ResolvedDialogueLine, slingshotOnRight: boolean): void {
+    this.bubbleCtrl.show(line, slingshotOnRight);
+  }
+
+  hideStoryBubble(): void {
+    this.bubbleCtrl.hide();
+  }
+
   isStoryCutsceneVisible(): boolean {
     return this.activeStoryCutscene !== null;
   }
@@ -681,6 +705,7 @@ export class AppUi {
   isMenuBlockingPlay(): boolean {
     return (
       this.screen === 'main-menu' ||
+      this.screen === 'story' ||
       this.screen === 'levels' ||
       this.screen === 'modes' ||
       this.screen === 'gallery' ||
@@ -707,6 +732,8 @@ export class AppUi {
     levels: readonly LevelDefinition[];
     customLevels: readonly LevelDefinition[];
     progress: ProgressMap;
+    storyProgress: ProgressMap;
+    storyLanguage: StoryLanguage;
     inputKind: 'pointer' | 'hand' | 'replay';
     handStatus: HandStatus;
     handErrorDetail: string | null;
@@ -741,6 +768,8 @@ export class AppUi {
   }): void {
     const {
       state,
+      storyProgress,
+      storyLanguage,
       inputKind,
       handStatus,
       handErrorDetail,
@@ -864,7 +893,15 @@ export class AppUi {
       return;
     }
     if (this.screen === 'main-menu') {
+      this.dismissStoryCutscene();
+      this.hideStoryBubble();
       this.renderMainMenu(isPhone, inputKind);
+      return;
+    }
+    if (this.screen === 'story') {
+      this.dismissStoryCutscene();
+      this.hideStoryBubble();
+      this.renderStoryModal(storyProgress, storyLanguage, isPhone);
       return;
     }
     if (this.screen === 'levels') {
@@ -907,6 +944,7 @@ export class AppUi {
         featureFlags,
         showDebug,
         isPhone,
+        storyLanguage,
       });
       return;
     }
@@ -938,6 +976,7 @@ export class AppUi {
       this.renderResultModal(
         state,
         params.levels,
+        storyProgress,
         twoPlayer,
         hasLastShot,
         hasHighlight,
@@ -1063,7 +1102,7 @@ export class AppUi {
     });
     this.modalEl.querySelector('[data-menu="continue-story"]')?.addEventListener('click', () => {
       this.cleanupMotionWidgets();
-      this.screen = 'recaps';
+      this.screen = 'story';
     });
     this.modalEl.querySelector('[data-menu="levels"]')?.addEventListener('click', () => {
       this.cleanupMotionWidgets();
@@ -1160,7 +1199,8 @@ export class AppUi {
           <button class="ps-btn" data-menu="back">Back</button>
         </div>
         <div class="ps-menu-grid-single">
-          <button class="ps-btn ps-btn-primary" data-menu="daily" data-testid="menu-daily">Daily Challenge</button>
+          <button class="ps-btn ps-btn-primary" data-menu="story-campaign" data-testid="modes-story">Story Mode: Chapter 1</button>
+          <button class="ps-btn" data-menu="daily" data-testid="menu-daily">Daily Challenge</button>
           <button class="ps-btn" data-menu="shoulders" data-testid="menu-shoulders">On Your Shoulders (5 Levels)</button>
           ${bossFightEnabled ? `<button class="ps-btn" data-menu="boss" data-testid="menu-boss">Boss Fight: King Gloop</button>` : ''}
           <button class="ps-btn ${twoPlayer.enabled ? 'ps-btn-active' : ''}" data-menu="two-player" data-testid="two-player-toggle">2P Versus: ${twoPlayer.enabled ? 'ON' : 'OFF'}</button>
@@ -1170,6 +1210,9 @@ export class AppUi {
 
     this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
       this.screen = 'main-menu';
+    });
+    this.modalEl.querySelector('[data-menu="story-campaign"]')?.addEventListener('click', () => {
+      this.screen = 'story';
     });
     this.modalEl.querySelector('[data-menu="daily"]')?.addEventListener('click', () => {
       this.screen = 'playing';
@@ -1212,6 +1255,9 @@ export class AppUi {
     this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
       this.screen = 'main-menu';
     });
+    this.modalEl.querySelector('[data-menu="story-campaign"]')?.addEventListener('click', () => {
+      this.screen = 'story';
+    });
     this.modalEl.querySelector('[data-menu="build"]')?.addEventListener('click', () => {
       this.screen = 'playing';
       this.callbacks.onOpenBuildMode();
@@ -1235,9 +1281,10 @@ export class AppUi {
     featureFlags: FeatureFlags;
     showDebug: boolean;
     isPhone: boolean;
+    storyLanguage: StoryLanguage;
   }): void {
     const flagSig = FEATURE_FLAG_SPECS.map((s) => `${s.key}=${opts.featureFlags[s.key]}`).join(',');
-    const sig = `settings:${opts.inputKind}:${opts.isPhone}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${opts.showDebug}:${flagSig}`;
+    const sig = `settings:${opts.inputKind}:${opts.isPhone}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${opts.showDebug}:${opts.storyLanguage}:${flagSig}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'settings-modal';
     if (this.modalEl.dataset.sig === sig) return;
@@ -1272,6 +1319,7 @@ export class AppUi {
           <button class="ps-btn ${opts.muted ? 'ps-btn-active' : ''}" data-menu="mute" data-testid="mute-toggle">${opts.muted ? 'Sound: Muted' : 'Sound: On'}</button>
           <button class="ps-btn ${opts.showDebug ? 'ps-btn-active' : ''}" data-menu="debug" data-testid="debug-toggle">Debug (D): ${opts.showDebug ? 'ON' : 'OFF'}</button>
           <button class="ps-btn" data-menu="tutorial" data-testid="menu-tutorial">Tutorial</button>
+          <button class="ps-btn" data-menu="story-language" data-testid="language-toggle">Dialogue: ${opts.storyLanguage === 'english' ? 'English' : 'Hinglish'}</button>
           ${featureButtonsHtml}
           <div class="ps-setting-tile" style="grid-column:1 / -1">
             <span style="font-weight:700;font-size:15px">Sensitivity</span>
@@ -1324,6 +1372,9 @@ export class AppUi {
     this.modalEl.querySelector('[data-menu="tutorial"]')?.addEventListener('click', () => {
       this.screen = 'playing';
       this.callbacks.onStartTutorial();
+    });
+    this.modalEl.querySelector('[data-menu="story-language"]')?.addEventListener('click', () => {
+      this.callbacks.onToggleStoryLanguage();
     });
 
     const slider = this.modalEl.querySelector<HTMLInputElement>('[data-testid="sensitivity-slider"]');
@@ -1554,6 +1605,137 @@ export class AppUi {
           isTouchDevice: isPhone,
           rotateAmplitude: 14,
           scaleOnHover: 1.07,
+        }),
+      );
+    }
+    this.motionWidgets.push(playScreenTransitionTimeline(this.modalEl));
+  }
+
+  private renderStoryModal(
+    storyProgress: ProgressMap,
+    storyLanguage: StoryLanguage,
+    isPhone: boolean,
+  ): void {
+    const sig = `story:${storyLanguage}:${isPhone}:${JSON.stringify(storyProgress)}`;
+    this.modalEl.style.display = 'flex';
+    this.modalEl.dataset.testid = 'story-modal';
+    if (this.modalEl.dataset.sig === sig) return;
+    this.modalEl.dataset.sig = sig;
+    this.cleanupMotionWidgets();
+
+    const catalog = getStoryCatalog();
+    const chaptersHtml = STORY_CHAPTERS.map((ch, chIdx) => {
+      const unlocked = isChapterUnlocked(chIdx, STORY_CHAPTERS, storyProgress);
+      const completed = isChapterCompleted(ch, storyProgress);
+      const title = storyLanguage === 'english' ? ch.titleEnglish : ch.titleHinglish;
+      const subtitle = storyLanguage === 'english' ? ch.subtitleEnglish : ch.subtitleHinglish;
+      const statusBadge = !ch.implemented
+        ? unlocked
+          ? '🔜 Coming Next'
+          : `🔒 Unlocks after Chapter ${chIdx}`
+        : completed
+          ? '✓ Cleared'
+          : unlocked
+            ? '● Unlocked'
+            : `🔒 Unlocks after Chapter ${chIdx}`;
+
+      const levelsHtml = ch.implemented
+        ? `
+          <div class="ps-level-grid" style="margin-top:10px">
+            ${ch.levels
+              .map((lvl, lvlIdx) => {
+                const lvlUnlocked = isStoryLevelUnlocked(chIdx, lvlIdx, STORY_CHAPTERS, storyProgress);
+                const entry = storyProgress[lvl.id];
+                const stars = entry?.stars ?? 0;
+                const starIcons = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+                return `
+                  <button class="ps-level-card ${lvlUnlocked ? 'ps-tilt-card' : ''}" data-story-level-id="${escapeHtml(lvl.id)}" data-testid="story-level-${escapeHtml(lvl.id)}" ${lvlUnlocked ? '' : 'disabled data-locked="true"'}>
+                    <div class="ps-tilt-inner">
+                      <div class="ps-tilt-glare" aria-hidden="true"></div>
+                      ${buildLevelPreviewSvg(lvl)}
+                      <div class="ps-tilt-overlay" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8">
+                        <span>Stage ${chIdx + 1}.${lvlIdx + 1}</span>
+                        <span>${lvlUnlocked ? `Best: ${entry?.bestScore ?? 0}` : '🔒 Locked'}</span>
+                      </div>
+                      <div class="ps-tilt-overlay" style="font-weight:800;font-size:14px">${escapeHtml(lvl.name)}</div>
+                      <div class="ps-stars ps-tilt-overlay">${lvlUnlocked ? starIcons : '🔒'}</div>
+                    </div>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : `<div style="margin-top:8px;font-size:12px;color:#94a3b8">Play and defeat ${escapeHtml(STORY_CHAPTERS[chIdx - 1]?.villainName ?? 'Chapter 1')} first — Chapters unlock strictly in order.</div>`;
+
+      return `
+        <div class="ps-chapter-card ${unlocked && ch.implemented ? '' : 'ps-chapter-locked'}" data-testid="story-chapter-${escapeHtml(ch.id)}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <div style="font-size:11px;font-weight:800;color:#7dd3fc;text-transform:uppercase">${escapeHtml(ch.numberLabel)} • ${escapeHtml(ch.villainName)}</div>
+              <h3 style="margin:2px 0 4px 0;font-size:18px">${escapeHtml(title)}</h3>
+            </div>
+            <span class="ps-gallery-badge" data-testid="chapter-status-${escapeHtml(ch.id)}">${statusBadge}</span>
+          </div>
+          <p style="margin:0;font-size:13px;color:#cbd5e1">${escapeHtml(subtitle)}</p>
+          ${levelsHtml}
+        </div>
+      `;
+    }).join('');
+
+    this.modalEl.innerHTML = `
+      <div class="ps-panel" style="max-width:860px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <h2 style="margin:0">Story Mode</h2>
+            <div style="font-size:12px;color:#93c5fd;margin-top:2px" data-testid="story-satire-notice">${escapeHtml(catalog.satireNotice)}</div>
+          </div>
+          <div class="ps-group">
+            <button class="ps-btn" data-story="toggle-lang" data-testid="story-language-toggle">Language: ${storyLanguage === 'english' ? 'English' : 'Hinglish'}</button>
+            <button class="ps-btn" data-story="open-recaps" data-testid="story-open-recaps">Recaps</button>
+            <button class="ps-btn" data-menu="back" data-testid="story-back">Back</button>
+          </div>
+        </div>
+        <div style="margin-top:12px">${chaptersHtml}</div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-menu="back"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
+      this.screen = 'main-menu';
+    });
+    this.modalEl.querySelector('[data-story="toggle-lang"]')?.addEventListener('click', () => {
+      this.callbacks.onToggleStoryLanguage();
+    });
+    this.modalEl.querySelector('[data-story="open-recaps"]')?.addEventListener('click', () => {
+      this.cleanupMotionWidgets();
+      this.screen = 'recaps';
+    });
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-story-level-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        const id = btn.dataset.storyLevelId;
+        for (const ch of STORY_CHAPTERS) {
+          const found = ch.levels.find((l) => l.id === id);
+          if (found) {
+            this.cleanupMotionWidgets();
+            this.lastTriggeredBeatKey = null;
+            this.screen = 'playing';
+            this.testingFromEditor = false;
+            this.callbacks.onSelectLevel(found);
+            return;
+          }
+        }
+      });
+    });
+
+    const storyGrid = this.modalEl.querySelector<HTMLElement>('.ps-level-grid');
+    if (storyGrid) {
+      this.motionWidgets.push(
+        new TiltedCardGroupController(storyGrid, {
+          isTouchDevice: isPhone,
+          rotateAmplitude: 10,
+          scaleOnHover: 1.04,
         }),
       );
     }
@@ -1998,6 +2180,7 @@ export class AppUi {
   private renderResultModal(
     state: GameRenderState,
     levels: readonly LevelDefinition[],
+    storyProgress: ProgressMap,
     twoPlayer: TwoPlayerState,
     hasLastShot: boolean,
     hasHighlight: boolean,
@@ -2016,8 +2199,19 @@ export class AppUi {
     this.cleanupMotionWidgets();
     const won = state.status === 'won';
     const stars = won ? state.stars : 0;
-    const earnedPromotion = won ? getPromotionForCompletedLevel(state.levelId) : null;
-    const activeList = state.mode === 'shoulders' ? SHOULDERS_LEVELS : levels;
+    const storyChapter = findStoryChapterForLevel(state.levelId);
+    const storyPromo = won ? getStoryChapterPromotion(state.levelId, storyProgress) : null;
+    const earnedPromotion = won
+      ? storyPromo
+        ? { fromOffice: storyPromo.fromOffice, toOffice: storyPromo.toOffice }
+        : getPromotionForCompletedLevel(state.levelId)
+      : null;
+    const activeList =
+      state.mode === 'shoulders'
+        ? SHOULDERS_LEVELS
+        : storyChapter
+          ? storyChapter.levels
+          : levels;
     const hasNext =
       won &&
       state.levelId !== null &&

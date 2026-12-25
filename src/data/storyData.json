@@ -56,6 +56,54 @@
       ]
     },
     {
+      "triggerLevelId": "ch1-01",
+      "chapterNumber": "Chapter I • Stage 1",
+      "chapterTitle": "Wardgate Chowk & Form 12-B",
+      "officeId": "office-1",
+      "villainId": "councillor-gloop",
+      "villainName": "Councillor Wobble",
+      "villainTitle": "Supervisor of Frozen Permits",
+      "villainParty": "Sub-Zero Bureaucracy",
+      "villainSymbol": "Rubber Stamp on Ice",
+      "villainColor": "#a855f7",
+      "dialogue": [
+        {
+          "speaker": "Councillor Wobble",
+          "role": "Villain",
+          "line": "Oye! Bina stamp aur challan ke gulel chalana mana hai!"
+        },
+        {
+          "speaker": "Barnaby Frost",
+          "role": "Challenger",
+          "line": "Challan seedha podium pe deliver karte hain, boss!"
+        }
+      ]
+    },
+    {
+      "triggerLevelId": "ch1-04",
+      "chapterNumber": "Chapter I • Finale",
+      "chapterTitle": "Sabha Podium Showdown",
+      "officeId": "office-1",
+      "villainId": "councillor-gloop",
+      "villainName": "Councillor Wobble",
+      "villainTitle": "Supervisor of Frozen Permits",
+      "villainParty": "Sub-Zero Bureaucracy",
+      "villainSymbol": "Rubber Stamp on Ice",
+      "villainColor": "#a855f7",
+      "dialogue": [
+        {
+          "speaker": "Councillor Wobble",
+          "role": "Villain",
+          "line": "Mera two-floor wood-stone hall bilkul rock solid hai!"
+        },
+        {
+          "speaker": "Powderkeg Cocoa",
+          "role": "Challenger",
+          "line": "Ek pataka aur poore Ward 1 ki kursi hil jayegi!"
+        }
+      ]
+    },
+    {
       "triggerLevelId": "level-04",
       "chapterNumber": "Chapter II",
       "chapterTitle": "The Thermos Filibuster",
@@ -150,6 +198,358 @@
           "line": "Try dodging a last-millisecond flick and a frosty two-hand shield!"
         }
       ]
+    }
+  ],
+  "storyChapters": [
+    {
+      "id": "ch-1",
+      "order": 1,
+      "numberLabel": "Chapter 1",
+      "titleHinglish": "Ward 1: Form 12-B Ki Jung",
+      "titleEnglish": "Ward 1: Battle of Form 12-B",
+      "subtitleHinglish": "Councillor Wobble ne mohalle ke snowball fights par permit tax laga diya!",
+      "subtitleEnglish": "Councillor Wobble slapped a triple-stamp tax on every neighborhood snowball!",
+      "officeId": "office-1",
+      "nextOfficeId": "office-2",
+      "implemented": true,
+      "unlockAfterChapterId": null,
+      "villainName": "Councillor Wobble",
+      "villainParty": "Sub-Zero Bureaucracy",
+      "villainColor": "#a855f7",
+      "levels": [
+        {
+          "id": "ch1-01",
+          "name": "Wardgate Chowk",
+          "description": "Kheench ke maro! Smash the wooden permit kiosk guarding Councillor's clerk.",
+          "projectiles": ["plain", "plain", "plain"],
+          "blocks": [
+            { "x": 1080, "y": 588, "width": 24, "height": 120, "material": "wood", "angle": 0 },
+            { "x": 1200, "y": 588, "width": 24, "height": 120, "material": "wood", "angle": 0 },
+            { "x": 1140, "y": 517, "width": 160, "height": 22, "material": "wood", "angle": 0 }
+          ],
+          "gloops": [
+            { "x": 1140, "y": 624, "radius": 24 }
+          ],
+          "tnts": [],
+          "starThresholds": [800, 1900, 2800]
+        },
+        {
+          "id": "ch1-02",
+          "name": "Mirror Booth Scam",
+          "description": "Glass booths hide two clerks. Pinch mid-air to split Triplet Flurry into three!",
+          "projectiles": ["splitter", "plain", "plain"],
+          "blocks": [
+            { "x": 1030, "y": 593, "width": 20, "height": 110, "material": "glass", "angle": 0 },
+            { "x": 1140, "y": 593, "width": 20, "height": 110, "material": "glass", "angle": 0 },
+            { "x": 1250, "y": 593, "width": 20, "height": 110, "material": "glass", "angle": 0 },
+            { "x": 1085, "y": 528, "width": 130, "height": 20, "material": "glass", "angle": 0 },
+            { "x": 1195, "y": 528, "width": 130, "height": 20, "material": "glass", "angle": 0 }
+          ],
+          "gloops": [
+            { "x": 1085, "y": 624, "radius": 24 },
+            { "x": 1195, "y": 624, "radius": 24 }
+          ],
+          "tnts": [],
+          "starThresholds": [1600, 2600, 3800]
+        },
+        {
+          "id": "ch1-03",
+          "name": "Pataka Ration Depot",
+          "description": "Hit the gift-wrapped crate to clear both the roof guard and glass shield!",
+          "projectiles": ["dart", "bomb", "plain"],
+          "blocks": [
+            { "x": 1040, "y": 588, "width": 24, "height": 120, "material": "wood", "angle": 0 },
+            { "x": 1180, "y": 588, "width": 24, "height": 120, "material": "wood", "angle": 0 },
+            { "x": 1110, "y": 517, "width": 170, "height": 22, "material": "wood", "angle": 0 },
+            { "x": 1215, "y": 598, "width": 18, "height": 100, "material": "glass", "angle": 0 }
+          ],
+          "gloops": [
+            { "x": 1080, "y": 482, "radius": 24 },
+            { "x": 1265, "y": 624, "radius": 24 }
+          ],
+          "tnts": [
+            { "x": 1110, "y": 625, "size": 46 }
+          ],
+          "starThresholds": [1800, 3000, 4200]
+        },
+        {
+          "id": "ch1-04",
+          "name": "Ward Sabha Podium",
+          "description": "Councillor Wobble's grand ward hall! Topple the arches to unlock your promotion.",
+          "projectiles": ["splitter", "dart", "bomb", "plain"],
+          "blocks": [
+            { "x": 1020, "y": 588, "width": 26, "height": 120, "material": "stone", "angle": 0 },
+            { "x": 1190, "y": 588, "width": 26, "height": 120, "material": "stone", "angle": 0 },
+            { "x": 1105, "y": 517, "width": 210, "height": 22, "material": "wood", "angle": 0 },
+            { "x": 1055, "y": 466, "width": 20, "height": 80, "material": "glass", "angle": 0 },
+            { "x": 1155, "y": 466, "width": 20, "height": 80, "material": "glass", "angle": 0 },
+            { "x": 1105, "y": 415, "width": 130, "height": 20, "material": "glass", "angle": 0 }
+          ],
+          "gloops": [
+            { "x": 1105, "y": 482, "radius": 24 },
+            { "x": 1068, "y": 624, "radius": 24 },
+            { "x": 1275, "y": 624, "radius": 24 }
+          ],
+          "tnts": [
+            { "x": 1125, "y": 625, "size": 46 }
+          ],
+          "starThresholds": [2600, 4200, 5800]
+        }
+      ],
+      "eventLines": {
+        "level_start": [
+          {
+            "id": "ch1-start-1",
+            "speaker": "Councillor Wobble",
+            "mood": "taunt",
+            "sound": "bell",
+            "hinglish": "Oye! Permit dikhao ya gulel wapas rakho!",
+            "english": "Halt! Show your permit or put that slingshot down!"
+          },
+          {
+            "id": "ch1-start-2",
+            "speaker": "Barnaby Frost",
+            "mood": "idle",
+            "sound": "boop",
+            "hinglish": "Chalo ji, ek solid shot se tax cancel karein!",
+            "english": "Alright crew, one solid shot cancels this tax!"
+          },
+          {
+            "id": "ch1-start-3",
+            "speaker": "Chotu Gloop",
+            "mood": "scared",
+            "sound": "gasp",
+            "hinglish": "Sir ji, wo gulel toh bilkul ready lag rahi hai!",
+            "english": "Uh boss, that slingshot looks way too locked in!"
+          }
+        ],
+        "miss": [
+          {
+            "id": "ch1-miss-1",
+            "speaker": "Councillor Wobble",
+            "mood": "taunt",
+            "sound": "chuckle",
+            "hinglish": "Arre wah, hawa ko stamp maar diya kya?",
+            "english": "Haha! Did you just try to hit thin air?"
+          },
+          {
+            "id": "ch1-miss-2",
+            "speaker": "Chotu Gloop",
+            "mood": "taunt",
+            "sound": "chuckle",
+            "hinglish": "Bilkul safe! Chai le aao, kuch nahi hua!",
+            "english": "Totally safe! Pour the cocoa, nothing wobbled!"
+          },
+          {
+            "id": "ch1-miss-3",
+            "speaker": "Barnaby Frost",
+            "mood": "idle",
+            "sound": "sigh",
+            "hinglish": "Thoda neeche aim karo boss, nishana chook gaya.",
+            "english": "Aim a touch tighter next pull, that sailed wide."
+          },
+          {
+            "id": "ch1-miss-4",
+            "speaker": "Councillor Wobble",
+            "mood": "taunt",
+            "sound": "boop",
+            "hinglish": "Zero damage! Mera podium bilkul amar hai!",
+            "english": "Zero damage! My timber podium stands undefeated!"
+          }
+        ],
+        "near_miss": [
+          {
+            "id": "ch1-near-1",
+            "speaker": "Chotu Gloop",
+            "mood": "scared",
+            "sound": "gasp",
+            "hinglish": "Bapre! Kaan ke paas se nikla bhai!",
+            "english": "Whoa! That clipped right past my winter beanie!"
+          },
+          {
+            "id": "ch1-near-2",
+            "speaker": "Councillor Wobble",
+            "mood": "scared",
+            "sound": "gasp",
+            "hinglish": "Bach gaya! Meri topi udne wali thi!",
+            "english": "So close! You nearly knocked the scarf off me!"
+          },
+          {
+            "id": "ch1-near-3",
+            "speaker": "Triplet Flurry",
+            "mood": "taunt",
+            "sound": "boop",
+            "hinglish": "Bas inch bhar door tha! Abki baar seedha lagega!",
+            "english": "Just an inch shy! Nudge your aim and smash it!"
+          }
+        ],
+        "combo": [
+          {
+            "id": "ch1-combo-1",
+            "speaker": "Powderkeg Cocoa",
+            "mood": "taunt",
+            "sound": "fanfare",
+            "hinglish": "Dhamaka combo! Poora ward table hil gaya!",
+            "english": "Mega combo! The entire permit table folded!"
+          },
+          {
+            "id": "ch1-combo-2",
+            "speaker": "Chotu Gloop",
+            "mood": "scared",
+            "sound": "gasp",
+            "hinglish": "Bachao! Glass aur lakdi sab toot raha hai!",
+            "english": "Run! Glass and timber are tumbling everywhere!"
+          },
+          {
+            "id": "ch1-combo-3",
+            "speaker": "Barnaby Frost",
+            "mood": "taunt",
+            "sound": "bell",
+            "hinglish": "Kamaal shot! Chain reaction hit on target!",
+            "english": "Bulls-eye chain reaction! That crushed it!"
+          },
+          {
+            "id": "ch1-combo-4",
+            "speaker": "Councillor Wobble",
+            "mood": "scared",
+            "sound": "gasp",
+            "hinglish": "Mera triplicate file cabinet toot gaya!",
+            "english": "Not my triplicate filing tower!"
+          }
+        ],
+        "last_shot": [
+          {
+            "id": "ch1-last-1",
+            "speaker": "Barnaby Frost",
+            "mood": "taunt",
+            "sound": "bell",
+            "hinglish": "Aakhri gulel bachi hai—poora zor lagao!",
+            "english": "Final projectile in the pouch—make it count!"
+          },
+          {
+            "id": "ch1-last-2",
+            "speaker": "Councillor Wobble",
+            "mood": "scared",
+            "sound": "gasp",
+            "hinglish": "Last shot hai inka... helmet pakdo sab!",
+            "english": "One last throw left... brace the kiosk!"
+          },
+          {
+            "id": "ch1-last-3",
+            "speaker": "Triplet Flurry",
+            "mood": "taunt",
+            "sound": "boop",
+            "hinglish": "Ek aakhri pataka aur sab clear—steady aim!",
+            "english": "One last launch to sweep the floor—aim steady!"
+          }
+        ],
+        "win": [
+          {
+            "id": "ch1-win-1",
+            "speaker": "Councillor Wobble",
+            "mood": "defeated",
+            "sound": "sigh",
+            "hinglish": "Haar maani! Form 12-B aaj se cancel!",
+            "english": "I surrender! Form 12-B is officially shredded!"
+          },
+          {
+            "id": "ch1-win-2",
+            "speaker": "Barnaby Frost",
+            "mood": "taunt",
+            "sound": "fanfare",
+            "hinglish": "Jeet gaye! Ward 1 ki gaddi hamari hui!",
+            "english": "Victory! Frost Ward cheers for the slingshot!"
+          },
+          {
+            "id": "ch1-win-3",
+            "speaker": "Chotu Gloop",
+            "mood": "defeated",
+            "sound": "sigh",
+            "hinglish": "Mera stamper toot gaya... ab ghar jaata hoon!",
+            "english": "My jelly stamper snapped... I'm clocking out!"
+          }
+        ],
+        "lose": [
+          {
+            "id": "ch1-lose-1",
+            "speaker": "Councillor Wobble",
+            "mood": "taunt",
+            "sound": "chuckle",
+            "hinglish": "Hui hui! Kal phir stamp line mein aana!",
+            "english": "Hehe! Come back tomorrow for stamp renewal!"
+          },
+          {
+            "id": "ch1-lose-2",
+            "speaker": "Barnaby Frost",
+            "mood": "defeated",
+            "sound": "sigh",
+            "hinglish": "Gole khatam ho gaye—ek aur try maar lo!",
+            "english": "Out of snowballs—reload and hit that pillar!"
+          },
+          {
+            "id": "ch1-lose-3",
+            "speaker": "Chotu Gloop",
+            "mood": "taunt",
+            "sound": "boop",
+            "hinglish": "Ward 1 ka fort abhi bhi khada hai!",
+            "english": "Our snowy barricade still holds strong!"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ch-2",
+      "order": 2,
+      "numberLabel": "Chapter 2",
+      "titleHinglish": "Thermos Bhavan Filibuster",
+      "titleEnglish": "The Thermos Filibuster",
+      "subtitleHinglish": "Inspector Fudge-Ice ke mirror halls — Chapter 1 complete karke unlock karein.",
+      "subtitleEnglish": "Inspector Fudge-Ice's glass chambers — complete Chapter 1 to unlock.",
+      "officeId": "office-2",
+      "nextOfficeId": "office-3",
+      "implemented": false,
+      "unlockAfterChapterId": "ch-1",
+      "villainName": "Inspector Fudge-Ice",
+      "villainParty": "Endless Debate Front",
+      "villainColor": "#38bdf8",
+      "levels": [],
+      "eventLines": {}
+    },
+    {
+      "id": "ch-3",
+      "order": 3,
+      "numberLabel": "Chapter 3",
+      "titleHinglish": "Cocoa Vault Audit",
+      "titleEnglish": "Audit of the Cocoa Vaults",
+      "subtitleHinglish": "Treasurer Puddlewick ke ration crates — Chapter 2 ke baad khulega.",
+      "subtitleEnglish": "Treasurer Puddlewick's gift-box vaults — unlocks after Chapter 2.",
+      "officeId": "office-3",
+      "nextOfficeId": "office-4",
+      "implemented": false,
+      "unlockAfterChapterId": "ch-2",
+      "villainName": "Treasurer Puddlewick",
+      "villainParty": "Cocoa Surplus Union",
+      "villainColor": "#facc15",
+      "levels": [],
+      "eventLines": {}
+    },
+    {
+      "id": "ch-4",
+      "order": 4,
+      "numberLabel": "Chapter 4",
+      "titleHinglish": "Snowflake Senate Finale",
+      "titleEnglish": "Siege of Snowflake Senate",
+      "subtitleHinglish": "King Gloop se aakhri takkar — Chapter 3 ke baad khulega.",
+      "subtitleEnglish": "The final showdown with King Gloop — unlocks after Chapter 3.",
+      "officeId": "office-4",
+      "nextOfficeId": "office-4",
+      "implemented": false,
+      "unlockAfterChapterId": "ch-3",
+      "villainName": "King Gloop",
+      "villainParty": "Royal Wobble Assembly",
+      "villainColor": "#c084fc",
+      "levels": [],
+      "eventLines": {}
     }
   ]
 }

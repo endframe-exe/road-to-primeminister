@@ -363,6 +363,7 @@ export const CONFIG = {
     progressKey: 'pinch-siege-progress-v1',
     customLevelsKey: 'pinch-siege-custom-levels-v1',
     settingsKey: 'pinch-siege-settings-v1',
+    storyProgressKey: 'pinch-siege-story-v1',
   },
 
   challenge: {

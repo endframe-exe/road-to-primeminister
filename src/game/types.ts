@@ -192,6 +192,21 @@ export interface GhostRenderState {
 
 export type CharacterMood = 'idle' | 'scared' | 'taunt' | 'defeated';
 
+export type StoryEventType =
+  | 'level_start'
+  | 'miss'
+  | 'near_miss'
+  | 'combo'
+  | 'last_shot'
+  | 'win'
+  | 'lose';
+
+export interface GameStoryEvent {
+  type: StoryEventType;
+  levelId: string | null;
+  ticksElapsed: number;
+}
+
 export interface RenderBodySnapshot {
   id: string;
   kind: EntityKind;

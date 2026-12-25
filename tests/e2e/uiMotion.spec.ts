@@ -72,9 +72,9 @@ test.describe('Ported GSAP UI Motion Components', () => {
     await expect(page.getByTestId('level-select-modal')).toBeVisible();
     expect(await page.locator('[data-level-id="level-01"].ps-tilt-card').count()).toBe(1);
 
-    // 4. Open Continue Story -> CardSwap Chapter Recaps: NO endless timer, advances only on tap/click
+    // 4. Open Recaps -> CardSwap Chapter Recaps: NO endless timer, advances only on tap/click
     await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await page.getByTestId('menu-continue-story').click();
+    await page.getByTestId('menu-recaps').click();
     await expect(page.getByTestId('recaps-modal')).toBeVisible();
     await expect(page.getByTestId('satire-notice')).toContainText('Fictional satire');
     await expect(page.getByTestId('recap-counter')).toHaveText('Chapter 1 of 3');
@@ -113,7 +113,7 @@ test.describe('Ported GSAP UI Motion Components', () => {
       .evaluate((el) => getComputedStyle(el).animationName);
     expect(beamAnim).toBe('none');
 
-    await page.getByTestId('menu-continue-story').click();
+    await page.getByTestId('menu-recaps').click();
     await expect(page.getByTestId('recaps-modal')).toBeVisible();
     await page.getByTestId('cardswap-stage').click();
     await expect(page.getByTestId('recap-counter')).toHaveText('Chapter 2 of 3');
