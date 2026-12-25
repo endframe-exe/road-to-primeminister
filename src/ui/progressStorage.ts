@@ -13,6 +13,10 @@ export interface UserSettings {
   sensitivity: number;
   snowEnabled: boolean;
   storyLanguage: StoryLanguage;
+  musicVolume: number;
+  voiceVolume: number;
+  effectsVolume: number;
+  subtitlesEnabled: boolean;
   featureFlags: FeatureFlags;
   pinchOnThreshold?: number;
   pinchOffThreshold?: number;
@@ -26,8 +30,17 @@ const DEFAULT_SETTINGS: UserSettings = {
   sensitivity: CONFIG.hand.sensitivityDefault,
   snowEnabled: CONFIG.features.winterSnow,
   storyLanguage: 'hinglish',
+  musicVolume: CONFIG.audio.musicVolumeDefault,
+  voiceVolume: CONFIG.audio.voiceVolumeDefault,
+  effectsVolume: CONFIG.audio.effectsVolumeDefault,
+  subtitlesEnabled: CONFIG.audio.subtitlesDefault,
   featureFlags: { ...CONFIG.features },
 };
+
+function clampVolume(v: unknown, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(0, Math.min(1, v));
+}
 
 export function loadSettings(): UserSettings {
   const storage = getSafeStorage();
@@ -64,6 +77,13 @@ export function loadSettings(): UserSettings {
     }
     const snowEnabled = featureFlags.winterSnow;
     const storyLanguage: StoryLanguage = parsed.storyLanguage === 'english' ? 'english' : 'hinglish';
+    const musicVolume = clampVolume(parsed.musicVolume, CONFIG.audio.musicVolumeDefault);
+    const voiceVolume = clampVolume(parsed.voiceVolume, CONFIG.audio.voiceVolumeDefault);
+    const effectsVolume = clampVolume(parsed.effectsVolume, CONFIG.audio.effectsVolumeDefault);
+    const subtitlesEnabled =
+      typeof parsed.subtitlesEnabled === 'boolean'
+        ? parsed.subtitlesEnabled
+        : CONFIG.audio.subtitlesDefault;
 
     const pinchOnThreshold =
       typeof parsed.pinchOnThreshold === 'number' && Number.isFinite(parsed.pinchOnThreshold)
@@ -87,6 +107,10 @@ export function loadSettings(): UserSettings {
       sensitivity,
       snowEnabled,
       storyLanguage,
+      musicVolume,
+      voiceVolume,
+      effectsVolume,
+      subtitlesEnabled,
       featureFlags,
       pinchOnThreshold,
       pinchOffThreshold,

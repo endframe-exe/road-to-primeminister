@@ -171,10 +171,18 @@ export const CONFIG = {
     stretchMaxFactor: 0.24,
     outlineWidth: 3,
     darkOutlineColor: 'rgba(2, 6, 23, 0.85)',
+    freezeFrameZoomScale: 1.14,
+    freezeFrameDurationSeconds: 0.48,
+    freezeFrameCooldownMs: 1400,
   },
 
   audio: {
     masterVolume: 0.32,
+    musicVolumeDefault: 0.35,
+    voiceVolumeDefault: 0.85,
+    effectsVolumeDefault: 0.8,
+    subtitlesDefault: true,
+    voiceBasePath: '/audio/voice/',
     creakMinPullDelta: 4,
     creakCooldownMs: 65,
     impactCooldownMs: 45,

@@ -18,6 +18,7 @@ import { GameSimulation } from './game/physics.ts';
 import { SHOULDERS_LEVELS } from './game/shouldersLevels.ts';
 import { TwoPlayerController } from './game/twoPlayer.ts';
 import type { LevelDefinition, ProgressMap } from './game/types.ts';
+import { resolveReactionForEvent } from './data/reactionLines.ts';
 import {
   StoryDialogueDirector,
   findStoryChapterForLevel,
@@ -62,6 +63,7 @@ import {
 } from './ui/highlightRecorder.ts';
 import { saveLastShotClip, type LastShotReplay } from './ui/shotClipRecorder.ts';
 import { SoundEngine } from './ui/soundEngine.ts';
+import { FreezeFrameController } from './ui/reactions.ts';
 import { UiSnowOverlay } from './ui/uiSnowOverlay.ts';
 import { clientToLogical, computeLetterboxRect, type LetterboxRect } from './ui/viewport.ts';
 import {
@@ -133,7 +135,13 @@ let storyProgress: ProgressMap = loadStoryProgress();
 let customLevels: LevelDefinition[] = loadCustomLevels();
 let settings: UserSettings = loadSettings();
 const storyDirector = new StoryDialogueDirector();
+const freezeFrame = new FreezeFrameController();
 simulation.setFeatureFlags(settings.featureFlags);
+soundEngine.setVolumes({
+  musicVolume: settings.musicVolume,
+  voiceVolume: settings.voiceVolume,
+  effectsVolume: settings.effectsVolume,
+});
 if (settings.shoutNoiseFloor !== undefined && settings.shoutThreshold !== undefined) {
   shoutDetector.setThresholds(settings.shoutNoiseFloor, settings.shoutThreshold);
 }
@@ -503,6 +511,26 @@ const ui = new AppUi(
         ...settings,
         storyLanguage: settings.storyLanguage === 'english' ? 'hinglish' : 'english',
       };
+      saveSettings(settings);
+    },
+    onChangeMusicVolume(musicVolume: number) {
+      settings = { ...settings, musicVolume };
+      soundEngine.setVolumes({ musicVolume });
+      saveSettings(settings);
+    },
+    onChangeVoiceVolume(voiceVolume: number) {
+      settings = { ...settings, voiceVolume };
+      soundEngine.setVolumes({ voiceVolume });
+      saveSettings(settings);
+    },
+    onChangeEffectsVolume(effectsVolume: number) {
+      settings = { ...settings, effectsVolume };
+      soundEngine.setVolumes({ effectsVolume });
+      saveSettings(settings);
+    },
+    onToggleSubtitles() {
+      settings = { ...settings, subtitlesEnabled: !settings.subtitlesEnabled };
+      ui.setSubtitlesEnabled(settings.subtitlesEnabled);
       saveSettings(settings);
     },
     onCycleSlingshotHeight() {
@@ -1011,6 +1039,9 @@ declare global {
       lowMemoryMode: boolean;
       audioReady: boolean;
       audioState: string;
+      volumes: { musicVolume: number; voiceVolume: number; effectsVolume: number };
+      subtitlesEnabled: boolean;
+      freezeFrameActive: boolean;
       activeMotionWidgets: number;
       frameTimes: {
         avgMs: number;
@@ -1370,7 +1401,7 @@ function frame(nowMs: number): void {
     }
   }
 
-  // Trigger short non-overlapping event dialogue bubbles + optional audio cues
+  // Trigger short non-overlapping event dialogue bubbles, meme reactions, freeze-frame zoom & subtitles
   const storyEvents = simulation.consumeStoryEvents();
   if (storyEvents.length > 0 && ui.getScreen() === 'playing' && !ui.isEditorOpen()) {
     const ch = findStoryChapterForLevel(state.levelId);
@@ -1380,15 +1411,48 @@ function frame(nowMs: number): void {
         chapterId: ch?.id ?? 'ch-1',
         language: settings.storyLanguage,
       });
+      const reaction = resolveReactionForEvent(
+        chosenEvent.type,
+        settings.storyLanguage,
+        chosenEvent.ticksElapsed,
+      );
       if (resolved) {
         const slingshotOnRight = state.slingshot.anchorX >= CONFIG.display.logicalWidth / 2;
         ui.showStoryBubble(resolved, slingshotOnRight);
-        if (resolved.sound) {
-          soundEngine.playStoryCue(resolved.sound);
+        if (settings.subtitlesEnabled) {
+          ui.showSubtitle(resolved.speaker, resolved.text);
         }
+      }
+      if (reaction) {
+        soundEngine.playMemeReaction(reaction.kind, reaction.spec.fileName);
+        if (settings.subtitlesEnabled) {
+          ui.showSubtitle(reaction.spec.speaker, reaction.subtitleText);
+        }
+        if (reaction.freezeFrame) {
+          const targetBody =
+            state.bodies.find((b) => b.kind === 'boss_gloop' || b.kind === 'gloop') ??
+            state.bodies.find((b) => b.kind === 'projectile');
+          freezeFrame.trigger({
+            focusX: targetBody?.x ?? CONFIG.display.logicalWidth * 0.65,
+            focusY: targetBody?.y ?? CONFIG.display.logicalHeight * 0.45,
+            stamp: reaction.spec.stamp,
+            subline: reaction.subtitleText,
+            accent: reaction.spec.accent,
+            nowMs,
+            enabled: settings.featureFlags.screenEffects,
+            reducedMotion: state.reducedMotion,
+          });
+        }
+      } else if (resolved?.sound) {
+        soundEngine.playStoryCue(resolved.sound);
       }
     }
   }
+
+  const reactionFx = freezeFrame.update(
+    dtSeconds,
+    state.slingshot.aiming || ui.getScreen() !== 'playing',
+  );
 
   const renderStartMs = performance.now();
   const qSettings = qualityGovernor.getSettings();
@@ -1415,6 +1479,7 @@ function frame(nowMs: number): void {
     snowQualityScale: qSettings.snowScale,
     disableSparkles: !qSettings.handSparkles,
     qualityTier: qSettings.tier,
+    reactionFx,
     frameTimes: latestFrameTimes,
   });
 
@@ -1449,6 +1514,10 @@ function frame(nowMs: number): void {
     progress,
     storyProgress,
     storyLanguage: settings.storyLanguage,
+    musicVolume: settings.musicVolume,
+    voiceVolume: settings.voiceVolume,
+    effectsVolume: settings.effectsVolume,
+    subtitlesEnabled: settings.subtitlesEnabled,
     inputKind: activeInput.kind,
     handStatus,
     handErrorDetail,
@@ -1572,6 +1641,9 @@ function frame(nowMs: number): void {
     lowMemoryMode,
     audioReady: soundEngine.isAudioReady(),
     audioState: soundEngine.getContextState(),
+    volumes: soundEngine.getVolumes(),
+    subtitlesEnabled: settings.subtitlesEnabled,
+    freezeFrameActive: Boolean(reactionFx?.active),
     activeMotionWidgets: ui.getActiveMotionWidgetCount(),
     frameTimes: latestFrameTimes,
     segmentationMetrics: segMetrics,

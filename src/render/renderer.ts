@@ -15,6 +15,7 @@ import type { HandDebugMetrics } from '../input/HandInput.ts';
 import type { InputFrame } from '../input/InputSource.ts';
 import type { SegmentationMetrics } from '../input/SegmentationTracker.ts';
 import { computeCoverCrop, type NormalizedLandmark } from '../input/pinchMath.ts';
+import type { FreezeFrameRenderState } from '../ui/reactions.ts';
 import { HandOverlayController, type HandOverlaySnapshot } from './handOverlay.ts';
 
 export interface RenderOverlayInfo {
@@ -35,6 +36,7 @@ export interface RenderOverlayInfo {
   snowQualityScale?: number;
   disableSparkles?: boolean;
   qualityTier?: string;
+  reactionFx?: FreezeFrameRenderState | null;
   frameTimes?: {
     avgMs: number;
     p95Ms: number;
@@ -123,8 +125,20 @@ export class Renderer {
       this.drawSilhouetteOverlay(state.shoulders);
     }
 
-    // World pass (with screen shake when reduced motion is off)
+    // World pass (with screen shake & optional freeze-frame zoom when reduced motion is off)
+    const fx =
+      overlay.reactionFx &&
+      overlay.reactionFx.active &&
+      !state.reducedMotion &&
+      state.features.screenEffects
+        ? overlay.reactionFx
+        : null;
     ctx.save();
+    if (fx) {
+      ctx.translate(fx.focusX, fx.focusY);
+      ctx.scale(fx.zoomScale, fx.zoomScale);
+      ctx.translate(-fx.focusX, -fx.focusY);
+    }
     if (!state.reducedMotion && (state.shakeOffsetX !== 0 || state.shakeOffsetY !== 0)) {
       ctx.translate(state.shakeOffsetX, state.shakeOffsetY);
     }
@@ -222,6 +236,10 @@ export class Renderer {
     // 8b. Foreground snowfall layer & Two-hand active power effects (shield, wind streaks, freeze)
     if (state.snowEnabled) {
       this.drawSnowfall(state.snowflakes, 2, 2, overlay.snowQualityScale ?? 1);
+    }
+
+    if (fx) {
+      this.drawFreezeFrameOverlay(fx, w, h);
     }
 
     if (state.twoHand?.enabled) {
@@ -1749,6 +1767,61 @@ export class Renderer {
         ctx.setLineDash([]);
       }
     }
+    ctx.restore();
+  }
+
+  private drawFreezeFrameOverlay(fx: FreezeFrameRenderState, w: number, h: number): void {
+    const ctx = this.ctx;
+    const alpha = Math.max(0.15, Math.min(0.95, 1 - Math.abs(fx.progress - 0.45) * 1.4));
+
+    ctx.save();
+    // Subtle dark vignette framing the zoomed focus without washing out the screen
+    const grad = ctx.createRadialGradient(
+      fx.focusX,
+      fx.focusY,
+      140,
+      fx.focusX,
+      fx.focusY,
+      Math.max(w, h) * 0.72,
+    );
+    grad.addColorStop(0, 'rgba(2, 6, 23, 0)');
+    grad.addColorStop(1, `rgba(2, 6, 23, ${0.42 * alpha})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Comic radial speed lines centered on focus point
+    ctx.strokeStyle = fx.accent;
+    ctx.globalAlpha = 0.36 * alpha;
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + 0.14;
+      ctx.beginPath();
+      ctx.moveTo(fx.focusX + Math.cos(a) * 190, fx.focusY + Math.sin(a) * 190);
+      ctx.lineTo(fx.focusX + Math.cos(a) * 320, fx.focusY + Math.sin(a) * 320);
+      ctx.stroke();
+    }
+
+    // Comic stamp pill above focus point (away from bottom subtitle & slingshot corner)
+    const badgeX = Math.max(250, Math.min(w - 250, fx.focusX));
+    const badgeY = Math.max(120, Math.min(250, fx.focusY - 125));
+    ctx.translate(badgeX, badgeY);
+    ctx.rotate(-0.04);
+    ctx.globalAlpha = Math.min(1, alpha + 0.2);
+    ctx.font = '900 22px ui-rounded, system-ui, sans-serif';
+    const tw = Math.max(210, ctx.measureText(fx.stamp).width + 44);
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = fx.accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(-tw / 2, -26, tw, 48, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = fx.accent;
+    ctx.fillText(fx.stamp, 0, -2);
     ctx.restore();
   }
 

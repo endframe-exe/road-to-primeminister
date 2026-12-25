@@ -45,6 +45,7 @@ import type { MotionWidgetController } from './gsapMotion.ts';
 import { LIGHT_BEAM_BUTTON_CSS, bindLightBeamButtons } from './lightBeamButton.ts';
 import { MAGNIFICATION_DOCK_CSS, MagnificationDockController } from './magnificationDock.ts';
 import { TiltedCardGroupController, TILTED_CARD_CSS } from './tiltedCard.ts';
+import { REACTION_UI_CSS, SubtitleBarController } from './reactions.ts';
 import {
   CHAPTER_RECAP_CARDS,
   DOCK_ICONS,
@@ -89,6 +90,10 @@ export interface UiCallbacks {
   onToggleTwoPlayer(): void;
   onToggleHandedness(): void;
   onToggleStoryLanguage(): void;
+  onChangeMusicVolume(volume: number): void;
+  onChangeVoiceVolume(volume: number): void;
+  onChangeEffectsVolume(volume: number): void;
+  onToggleSubtitles(): void;
   onCycleSlingshotHeight(): void;
   onChangeSensitivity(sensitivity: number): void;
   onTogglePause(): void;
@@ -490,6 +495,7 @@ const STYLE_TEXT = `
   ${TILTED_CARD_CSS}
   ${CARD_SWAP_CSS}
   ${CUTSCENE_CSS}
+  ${REACTION_UI_CSS}
 `;
 
 export class AppUi {
@@ -512,6 +518,7 @@ export class AppUi {
   private rotateEl!: HTMLElement;
   private storyOverlayEl!: HTMLElement;
   private bubbleCtrl!: StoryBubbleController;
+  private subtitleCtrl!: SubtitleBarController;
 
   private screen: AppScreen = 'main-menu';
   private lastRenderedScreen: AppScreen = 'main-menu';
@@ -605,6 +612,7 @@ export class AppUi {
     this.root.appendChild(this.storyOverlayEl);
 
     this.bubbleCtrl = new StoryBubbleController(this.root);
+    this.subtitleCtrl = new SubtitleBarController(this.root);
 
     this.rotateEl = document.createElement('div');
     this.rotateEl.className = 'ps-rotate-backdrop';
@@ -661,6 +669,18 @@ export class AppUi {
 
   hideStoryBubble(): void {
     this.bubbleCtrl.hide();
+  }
+
+  setSubtitlesEnabled(enabled: boolean): void {
+    this.subtitleCtrl.setEnabled(enabled);
+  }
+
+  showSubtitle(speaker: string, text: string, durationSec?: number): void {
+    this.subtitleCtrl.show(speaker, text, durationSec);
+  }
+
+  hideSubtitle(): void {
+    this.subtitleCtrl.hide();
   }
 
   isStoryCutsceneVisible(): boolean {
@@ -734,6 +754,10 @@ export class AppUi {
     progress: ProgressMap;
     storyProgress: ProgressMap;
     storyLanguage: StoryLanguage;
+    musicVolume: number;
+    voiceVolume: number;
+    effectsVolume: number;
+    subtitlesEnabled: boolean;
     inputKind: 'pointer' | 'hand' | 'replay';
     handStatus: HandStatus;
     handErrorDetail: string | null;
@@ -770,6 +794,10 @@ export class AppUi {
       state,
       storyProgress,
       storyLanguage,
+      musicVolume,
+      voiceVolume,
+      effectsVolume,
+      subtitlesEnabled,
       inputKind,
       handStatus,
       handErrorDetail,
@@ -876,6 +904,8 @@ export class AppUi {
       return;
     }
 
+    this.subtitleCtrl.setEnabled(subtitlesEnabled);
+
     // 1. Hand camera friendly error/loading screen when Hand mode is selected and not ready
     if (inputKind === 'hand' && handStatus !== 'ready' && handStatus !== 'idle') {
       this.renderHandStatusModal(
@@ -895,6 +925,7 @@ export class AppUi {
     if (this.screen === 'main-menu') {
       this.dismissStoryCutscene();
       this.hideStoryBubble();
+      this.hideSubtitle();
       this.renderMainMenu(isPhone, inputKind);
       return;
     }
@@ -941,6 +972,10 @@ export class AppUi {
         slingshotHeight,
         sensitivity,
         muted,
+        musicVolume,
+        voiceVolume,
+        effectsVolume,
+        subtitlesEnabled,
         featureFlags,
         showDebug,
         isPhone,
@@ -1278,13 +1313,20 @@ export class AppUi {
     slingshotHeight: SlingshotHeight;
     sensitivity: number;
     muted: boolean;
+    musicVolume: number;
+    voiceVolume: number;
+    effectsVolume: number;
+    subtitlesEnabled: boolean;
     featureFlags: FeatureFlags;
     showDebug: boolean;
     isPhone: boolean;
     storyLanguage: StoryLanguage;
   }): void {
     const flagSig = FEATURE_FLAG_SPECS.map((s) => `${s.key}=${opts.featureFlags[s.key]}`).join(',');
-    const sig = `settings:${opts.inputKind}:${opts.isPhone}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${opts.showDebug}:${opts.storyLanguage}:${flagSig}`;
+    const musicPct = Math.round(opts.musicVolume * 100);
+    const voicePct = Math.round(opts.voiceVolume * 100);
+    const effectsPct = Math.round(opts.effectsVolume * 100);
+    const sig = `settings:${opts.inputKind}:${opts.isPhone}:${opts.handedness}:${opts.slingshotHeight}:${opts.sensitivity.toFixed(1)}:${opts.muted}:${musicPct}:${voicePct}:${effectsPct}:${opts.subtitlesEnabled}:${opts.showDebug}:${opts.storyLanguage}:${flagSig}`;
     this.modalEl.style.display = 'flex';
     this.modalEl.dataset.testid = 'settings-modal';
     if (this.modalEl.dataset.sig === sig) return;
@@ -1320,7 +1362,23 @@ export class AppUi {
           <button class="ps-btn ${opts.showDebug ? 'ps-btn-active' : ''}" data-menu="debug" data-testid="debug-toggle">Debug (D): ${opts.showDebug ? 'ON' : 'OFF'}</button>
           <button class="ps-btn" data-menu="tutorial" data-testid="menu-tutorial">Tutorial</button>
           <button class="ps-btn" data-menu="story-language" data-testid="language-toggle">Dialogue: ${opts.storyLanguage === 'english' ? 'English' : 'Hinglish'}</button>
+          <button class="ps-btn ${opts.subtitlesEnabled ? 'ps-btn-active' : ''}" data-menu="subtitles" data-testid="subtitles-toggle">Subtitles: ${opts.subtitlesEnabled ? 'ON' : 'OFF'}</button>
           ${featureButtonsHtml}
+          <div class="ps-setting-tile" style="grid-column:1 / -1">
+            <span style="font-weight:700;font-size:15px">Music Volume</span>
+            <input type="range" min="0" max="100" step="5" value="${musicPct}" data-testid="music-volume-slider" style="width:160px;cursor:pointer" />
+            <span data-testid="music-volume-value" style="font-weight:700;min-width:46px;text-align:right">${musicPct}%</span>
+          </div>
+          <div class="ps-setting-tile" style="grid-column:1 / -1">
+            <span style="font-weight:700;font-size:15px">Voice Volume</span>
+            <input type="range" min="0" max="100" step="5" value="${voicePct}" data-testid="voice-volume-slider" style="width:160px;cursor:pointer" />
+            <span data-testid="voice-volume-value" style="font-weight:700;min-width:46px;text-align:right">${voicePct}%</span>
+          </div>
+          <div class="ps-setting-tile" style="grid-column:1 / -1">
+            <span style="font-weight:700;font-size:15px">Effects Volume</span>
+            <input type="range" min="0" max="100" step="5" value="${effectsPct}" data-testid="effects-volume-slider" style="width:160px;cursor:pointer" />
+            <span data-testid="effects-volume-value" style="font-weight:700;min-width:46px;text-align:right">${effectsPct}%</span>
+          </div>
           <div class="ps-setting-tile" style="grid-column:1 / -1">
             <span style="font-weight:700;font-size:15px">Sensitivity</span>
             <input type="range" min="${CONFIG.hand.sensitivityMin}" max="${CONFIG.hand.sensitivityMax}" step="${CONFIG.hand.sensitivityStep}" value="${opts.sensitivity.toFixed(1)}" data-testid="sensitivity-slider" style="width:160px;cursor:pointer" />
@@ -1375,6 +1433,25 @@ export class AppUi {
     });
     this.modalEl.querySelector('[data-menu="story-language"]')?.addEventListener('click', () => {
       this.callbacks.onToggleStoryLanguage();
+    });
+    this.modalEl.querySelector('[data-menu="subtitles"]')?.addEventListener('click', () => {
+      this.callbacks.onToggleSubtitles();
+    });
+
+    const musicSlider = this.modalEl.querySelector<HTMLInputElement>('[data-testid="music-volume-slider"]');
+    musicSlider?.addEventListener('input', () => {
+      const val = Number(musicSlider.value);
+      if (Number.isFinite(val)) this.callbacks.onChangeMusicVolume(val / 100);
+    });
+    const voiceSlider = this.modalEl.querySelector<HTMLInputElement>('[data-testid="voice-volume-slider"]');
+    voiceSlider?.addEventListener('input', () => {
+      const val = Number(voiceSlider.value);
+      if (Number.isFinite(val)) this.callbacks.onChangeVoiceVolume(val / 100);
+    });
+    const effectsSlider = this.modalEl.querySelector<HTMLInputElement>('[data-testid="effects-volume-slider"]');
+    effectsSlider?.addEventListener('input', () => {
+      const val = Number(effectsSlider.value);
+      if (Number.isFinite(val)) this.callbacks.onChangeEffectsVolume(val / 100);
     });
 
     const slider = this.modalEl.querySelector<HTMLInputElement>('[data-testid="sensitivity-slider"]');

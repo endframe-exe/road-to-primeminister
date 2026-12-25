@@ -562,9 +562,9 @@ test.describe('ReplayInput-driven E2E flows', () => {
       window.__PINCH_SIEGE_SET_REPLAY__?.([
         { x: 1248, y: 468, pinching: false, confidence: 1, t: 0 },
         { x: 1248, y: 468, pinching: true, confidence: 1, t: 50 },
-        { x: 1310, y: 575, pinching: true, confidence: 1, t: 180 },
-        { x: 1310, y: 575, pinching: true, confidence: 1, t: 300 },
-        { x: 1310, y: 575, pinching: false, confidence: 1, t: 360 },
+        { x: 1310, y: 575, pinching: true, confidence: 1, t: 380 },
+        { x: 1310, y: 575, pinching: true, confidence: 1, t: 540 },
+        { x: 1310, y: 575, pinching: false, confidence: 1, t: 620 },
       ]);
     });
 
