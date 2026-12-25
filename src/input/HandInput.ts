@@ -1,4 +1,4 @@
-import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+import type { HandLandmarker } from '@mediapipe/tasks-vision';
 import { CONFIG } from '../config.ts';
 import type { InputFrame, InputSource } from './InputSource.ts';
 import { DualHandTracker, type DualHandSnapshot } from './dualHandTracker.ts';
@@ -453,6 +453,7 @@ export class HandInput implements InputSource {
   }
 
   private async initMainThread(wasmPath: string, modelPath: string, modelBuffer: Uint8Array): Promise<void> {
+    const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
     const fileset = await FilesetResolver.forVisionTasks(wasmPath);
     const commonOptions = {
       runningMode: 'VIDEO' as const,

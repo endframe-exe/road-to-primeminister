@@ -1,15 +1,12 @@
-import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision';
+import type { FaceDetector } from '@mediapipe/tasks-vision';
 import { CONFIG } from '../config.ts';
 import {
   computeCoverCrop,
+  extractFaceCenter,
   mapLandmarkToLogical,
   type NormalizedLandmark,
 } from './pinchMath.ts';
-import {
-  extractFaceCenter,
-  type FaceWorkerInMessage,
-  type FaceWorkerOutMessage,
-} from './faceWorker.ts';
+import type { FaceWorkerInMessage, FaceWorkerOutMessage } from './faceWorker.ts';
 
 export type FaceStatus = 'idle' | 'loading' | 'ready' | 'no_camera' | 'model_failed';
 
@@ -260,6 +257,7 @@ export class FaceTracker {
     modelPath: string,
     modelBuffer: Uint8Array,
   ): Promise<void> {
+    const { FaceDetector, FilesetResolver } = await import('@mediapipe/tasks-vision');
     const fileset = await FilesetResolver.forVisionTasks(wasmPath);
     const common = {
       runningMode: 'VIDEO' as const,

@@ -1,5 +1,5 @@
 import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision';
-import type { NormalizedLandmark } from './pinchMath.ts';
+import { extractFaceCenter, type NormalizedLandmark } from './pinchMath.ts';
 
 export type FaceWorkerInMessage =
   | {
@@ -82,31 +82,6 @@ async function createInWorker(
       throw new Error(`GPU failed (${gpuMsg}); CPU failed (${cpuMsg})`);
     }
   }
-}
-
-export function extractFaceCenter(
-  detection: {
-    keypoints?: readonly { x: number; y: number }[];
-    boundingBox?: { originX: number; originY: number; width: number; height: number };
-  },
-  frameWidth: number,
-  frameHeight: number,
-): NormalizedLandmark | null {
-  const kp = detection.keypoints;
-  if (kp && kp.length >= 3 && kp[2]) {
-    return { x: kp[2].x, y: kp[2].y };
-  }
-  if (kp && kp.length >= 2 && kp[0] && kp[1]) {
-    return { x: (kp[0].x + kp[1].x) * 0.5, y: (kp[0].y + kp[1].y) * 0.5 };
-  }
-  if (detection.boundingBox && frameWidth > 0 && frameHeight > 0) {
-    const bb = detection.boundingBox;
-    return {
-      x: (bb.originX + bb.width * 0.5) / frameWidth,
-      y: (bb.originY + bb.height * 0.45) / frameHeight,
-    };
-  }
-  return null;
 }
 
 workerScope.onmessage = async (event: MessageEvent<FaceWorkerInMessage>) => {

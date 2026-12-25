@@ -1,4 +1,4 @@
-import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
+import type { ImageSegmenter } from '@mediapipe/tasks-vision';
 import { CONFIG } from '../config.ts';
 import { computeCoverCrop } from './pinchMath.ts';
 import { sampleConfidenceMaskToGrid } from './silhouetteMath.ts';
@@ -270,6 +270,7 @@ export class SegmentationTracker {
     modelPath: string,
     modelBuffer: Uint8Array,
   ): Promise<void> {
+    const { FilesetResolver, ImageSegmenter } = await import('@mediapipe/tasks-vision');
     const fileset = await FilesetResolver.forVisionTasks(wasmPath);
     const common = {
       runningMode: 'VIDEO' as const,
